@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0e13">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Juken Logger">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="./icon.svg">
+    <link rel="apple-touch-icon" href="./icon.svg">
+    <title>Juken 5+ Data Logger</title>
+    <script type="module" crossorigin src="./assets/index-307f3091b0.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-49e2e2c9de.css">
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Bar Atas: Status Koneksi Read-Only + Monitor Serial + Sync #B1# -->
+      <header class="top-bar">
+        <div class="top-bar-row">
+          <div class="wordmark">Juken <span>5+</span></div><button type="button" id="btn-open-conn" class="conn-pill" aria-label="Pilih sumber koneksi">
+            <span id="conn-dot" class="status-dot" data-state="busy" aria-hidden="true"></span>
+            <span class="conn-text-wrap">
+              <strong id="conn-mode-label">Sumber data</strong>
+              <small id="conn-sub-label" hidden="hidden">JUKEN 5+ RACING · LIM 11.200</small>
+            </span>
+          <span aria-hidden="true" class="chev">⌄</span></button>
+
+          </div>
+      </header>
+
+      <!-- Strip Rig Uji Mesin (Hanya tampil pada Mode Simulasi untuk tes rekam tanpa motor) -->
+      <!-- Konten Utama: Murni 2 Halaman (1. Live & Rekam | 2. Riwayat Log) -->
+      <main id="main-content" class="main-content">
+        <!-- HALAMAN 1: LIVE MONITOR & PEREKAM DATA LOGGER -->
+        <section id="view-live" class="view-panel" aria-labelledby="heading-live">
+          <div class="gauge-deck">
+            <!-- Konsol Perekam Utama (Langsung terjangkau ibu jari) -->
+            <!-- Tachometer SVG 0..16.000 RPM + Garis Redline #B1# -->
+            <!-- Bar TPS & Spektrum AFR -->
+            <!-- Grid 6 Metrik Telemetri Live (a603) -->
+            <!-- Status Diagnostik 8 Sensor ECU (a602) -->
+            <h1 id="heading-live" class="dash-heading">Monitor mesin</h1>
+
+          <section class="rpm-panel" aria-label="Putaran mesin">
+  <div class="rpm-label"><span>Putaran mesin</span><span id="live-lim-tag" class="limit-text">Limiter —</span></div>
+  <div class="rpm-line"><output id="live-rpm-val" aria-live="off">—</output><span>RPM</span></div>
+  <svg class="rpm-scale" viewBox="0 0 320 8" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 4H320" stroke="#353c40" stroke-width="8"></path>
+    <path id="tacho-redline-arc" d="" stroke="#794544" stroke-width="8"></path>
+    <path id="tacho-active-arc" d="M0 4H320" stroke="#ffbb55" stroke-width="8"></path>
+  </svg>
+  <div class="rpm-ticks" aria-hidden="true"><span>0</span><span>4k</span><span>8k</span><span>12k</span><span>16k</span></div>
+</section><div class="live-metrics" aria-label="Telemetri mesin"><div class="metric"><span class="metric-label">Bukaan gas</span><div class="metric-value"><span id="live-tps-val">—</span><small>%</small></div></div><div class="metric"><span class="metric-label">AFR</span><div class="metric-value"><span id="live-afr-val">—</span><small></small></div></div><div class="metric"><span class="metric-label">Suhu mesin</span><div class="metric-value"><span id="live-eot-val">—</span><small>°C</small></div></div><div class="metric"><span class="metric-label">Aki</span><div class="metric-value"><span id="live-vbat-val">—</span><small>V</small></div></div></div><div id="rec-console" class="rec-console" data-recording="false">
+              <div class="rec-status-row">
+                <div class="rec-state-group">
+                  <span id="rec-dot" class="rec-dot" aria-hidden="true"></span>
+                  <span id="rec-state-label" class="rec-state-label">SIAP MEREKAM</span>
+                </div>
+                <div class="rec-stats mono">
+                  <output id="rec-timer">00:00.0</output>
+                  <span class="sep">·</span>
+                  <span id="rec-sample-count">0 sampel</span>
+                </div>
+              </div>
+
+              <div class="rec-btn-row">
+                <button type="button" id="btn-rec-toggle" class="rec-main-btn">
+                  <span id="btn-rec-icon" class="rec-btn-shape" aria-hidden="true"></span>
+                  <span id="btn-rec-text">Rekam di ponsel</span>
+                </button>
+                <button type="button" id="btn-rec-marker" class="rec-flag-btn mono" disabled title="Tandai titik waktu penting saat motor berjalan atau dyno">Tandai (<span id="rec-flag-count">0</span>)
+                </button>
+              </div>
+
+              <span id="pocket-active" class="pocket-active" hidden>ESP32 sedang merekam</span></div>
+
+            <details class="dash-detail"><summary>Detail mesin</summary><div class="detail-body"><div class="telemetry-grid">
+              <div class="tele-item">
+                <span class="tele-label">IGN · Pengapian</span>
+                <strong class="tele-value mono"><span id="live-ign-val">14.0</span><small>°</small></strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-label">INJ · Durasi Semprot</span>
+                <strong class="tele-value mono"><span id="live-inj-val">2.05</span><small>ms</small></strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-label">IAT · Suhu Udara</span>
+                <strong class="tele-value mono"><span id="live-iat-val">31.2</span><small>°C</small></strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-label">STREAM · Laju Data</span>
+                <strong class="tele-value mono"><span id="live-hz-val">15</span><small>Hz</small></strong>
+              </div>
+            </div>
+
+            <div class="detail-status"><span id="live-cell-tag"></span><span id="live-afr-zone"></span></div><div class="diag-strip" aria-label="Status Diagnostik Sensor ECU">
+              <div class="diag-head">
+                <span>DIAGNOSTIK SENSOR (a602)</span>
+                <span id="crc-badge" class="mono crc-ok">CRC #B1# OK</span>
+              </div>
+              <ul id="diag-list" class="diag-grid">
+                <li data-sensor="tps"><span>TPS</span><strong class="mono">OK</strong></li>
+                <li data-sensor="eot"><span>EOT</span><strong class="mono">OK</strong></li>
+                <li data-sensor="iat"><span>IAT</span><strong class="mono">OK</strong></li>
+                <li data-sensor="map"><span>MAP</span><strong class="mono">OK</strong></li>
+                <li data-sensor="pump"><span>PUMP</span><strong class="mono">OK</strong></li>
+                <li data-sensor="injector"><span>INJ</span><strong class="mono">OK</strong></li>
+                <li data-sensor="coil"><span>COIL</span><strong class="mono">OK</strong></li>
+                <li data-sensor="choke"><span>CHOKE</span><strong class="mono">NA</strong></li>
+              </ul>
+            </div>
+          <div class="top-actions">
+            <button id="btn-open-serial" type="button" class="chip-btn">Monitor serial</button><button type="button" id="btn-resync-b1" class="top-btn" aria-label="Baca ulang batas Limiter #B1# dan segarkan stream LiveFast 160A">Baca ulang limiter</button>
+          </div>
+        <div class="rec-pocket-hint">
+                <span id="esp-pocket-status" class="mono">
+                  Blackbox Saku ESP32: Auto-Rekam ON (1 sesi di ESP32)
+                </span>
+                <button type="button" id="btn-jump-esp-box" class="inline-link-btn">
+                  Lihat Saku →
+                </button>
+              </div>
+            </div></details><details class="dash-detail" id="sim-rig-bar"><summary>Kontrol simulasi</summary><section class="sim-rig-bar" aria-label="Bangku Uji Mesin Simulasi">
+        <div class="sim-rig-top">
+          <div class="sim-rig-title">
+            <span id="sim-rig-readout" class="mono">Gas 0% · 1.480 RPM</span>
+          </div>
+          <div class="sim-rig-toggles">
+            <button type="button" id="btn-sim-sweep" class="chip-btn">Tarikan Dyno</button>
+            <button type="button" id="btn-sim-blip" class="chip-btn">Blip</button>
+            <button type="button" id="btn-sim-engine" class="chip-btn is-on" aria-pressed="true">
+              Mesin ON
+            </button>
+          </div>
+        </div>
+        <div class="sim-slider-row">
+          <label for="sim-throttle-slider" class="sr-only">Bukaan Selongsong Gas Simulasi</label>
+          <input type="range" id="sim-throttle-slider" min="0" max="100" step="1" value="0" aria-valuetext="0 persen bukaan gas">
+        </div>
+      </section>
+
+      </details></div>
+        </section>
+
+        <!-- HALAMAN 2: RIWAYAT LOG (Stack Drill-Down: Daftar Log -> Detail Analisa Log) -->
+        <section id="view-logs" class="view-panel view-logs-host" hidden aria-label="Riwayat dan Analisa Rekaman Log">
+          <div id="log-stack" class="Stack">
+            <!-- Diisi dinamis oleh modul Stack: Root View (Daftar Log) & Drill-Down View (Detail Grafik + Heatmap) -->
+          </div>
+          <input type="file" id="input-import-csv" accept=".csv,.txt" hidden>
+        </section>
+      </main>
+
+      <!-- Toast Feedback Singkat -->
+      <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- Navigasi Bawah: Murni 2 Tab Utama -->
+      <nav class="bottom-dock" aria-label="Menu Utama Data Logger">
+        <div id="dock-indicator" class="dock-indicator" aria-hidden="true"></div>
+        <button type="button" class="dock-item" data-nav="live" aria-current="page">
+          <span class="dock-icon-wrap">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+              <path d="M3 15a7 7 0 1 1 14 0M10 11l4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"></path>
+            </svg>
+            <span id="dock-rec-dot" class="dock-live-dot" hidden aria-hidden="true"></span>
+          </span>
+          <span>Live &amp; Rekam</span>
+        </button>
+
+        <button type="button" class="dock-item" data-nav="logs">
+          <span class="dock-icon-wrap">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+              <path d="M3 15l4-5 3.5 3L17 5M3 17h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"></path>
+            </svg>
+            <span id="dock-log-count" class="dock-count-pill mono">1</span>
+          </span>
+          <span>Riwayat Log</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- DIALOG 1: Pengaturan Koneksi (Simulasi vs ESP-WROOM-32 Wi-Fi) -->
+    <dialog id="dialog-conn" closedby="any" aria-labelledby="dialog-conn-title">
+      <div class="dialog-sheet">
+        <h1 id="dialog-conn-title">Sumber Koneksi Data Logger</h1>
+        <p class="dialog-desc">
+          Aplikasi bekerja dalam mode <strong>100% Read-Only</strong>: hanya membaca batas Limiter
+          <code>#B1#</code> di awal lalu menjalankan stream cepat <code>160A</code> tanpa pernah
+          menulis ke memori ECU.
+        </p>
+
+        <div class="mode-cards">
+          <label class="mode-radio-card">
+            <input type="radio" name="conn-mode" value="sim" checked>
+            <span>
+              <strong>Mode Simulasi ECU + ESP32 Virtual</strong>
+              <small>Uji rekam live, tarikan dyno, &amp; sinkronisasi log saku tanpa motor</small>
+            </span>
+          </label>
+          <label class="mode-radio-card">
+            <input type="radio" name="conn-mode" value="esp32">
+            <span>
+              <strong>ESP-WROOM-32 Wi-Fi Logger</strong>
+              <small>Koneksi soket UART ECU nyata + Blackbox mandiri di memori ESP32</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="field-group">
+          <label for="input-ws-url">Alamat WebSocket ESP32</label>
+          <input type="url" id="input-ws-url" class="text-input mono" value="ws://192.168.4.1/ws" placeholder="ws://192.168.4.1/ws">
+        </div>
+
+        <form method="dialog" class="dialog-actions">
+          <button value="cancel" class="action-btn btn-secondary" autofocus>Tutup</button>
+          <button value="apply" class="action-btn btn-primary">Hubungkan</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- DIALOG 2: Ubah Nama / Catatan Sesi Log -->
+    <dialog id="dialog-rename" closedby="any" aria-labelledby="dialog-rename-title">
+      <div class="dialog-sheet">
+        <h1 id="dialog-rename-title">Edit Judul &amp; Catatan Log</h1>
+        <div class="field-group">
+          <label for="input-log-title">Nama Sesi Rekaman</label>
+          <input type="text" id="input-log-title" class="text-input" maxlength="80">
+        </div>
+        <div class="field-group">
+          <label for="input-log-notes">Catatan Setup (Knalpot, Cam, Cuaca, dll.)</label>
+          <textarea id="input-log-notes" class="text-input text-area" rows="3" maxlength="240"></textarea>
+        </div>
+        <form method="dialog" class="dialog-actions">
+          <button value="cancel" class="action-btn btn-secondary">Batal</button>
+          <button value="save" class="action-btn btn-primary" autofocus>Simpan</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- DIALOG 3: Tambah Penanda Waktu (Marker ⚑) dengan Catatan Opsional -->
+    <dialog id="dialog-serial-log" closedby="any" aria-labelledby="dialog-log-title">
+      <div class="dialog-sheet dialog-sheet-wide">
+        <h1 id="dialog-log-title">Monitor Serial Read-Only (160A)</h1>
+        <p class="dialog-desc mono" id="log-crc-line">
+          CRC #B1#: 00000000 · Limiter: 11.200 RPM
+        </p>
+        <div id="serial-log-box" class="serial-log-box mono" tabindex="0" role="region" aria-label="Daftar paket serial masuk dan keluar"></div>
+        <form method="dialog" class="dialog-actions">
+          <button value="close" class="action-btn btn-secondary" autofocus>Tutup</button>
+        </form>
+      </div>
+    </dialog>
+
+  </body>
+</html>

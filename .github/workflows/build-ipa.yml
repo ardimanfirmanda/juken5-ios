@@ -1,0 +1,40 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pasang XcodeGen
+        run: brew install xcodegen
+
+      - name: Buat proyek Xcode
+        run: xcodegen generate
+
+      - name: Build aplikasi (tanpa tanda tangan, untuk sideload)
+        run: |
+          xcodebuild -project Juken5.xcodeproj -target Juken5 -configuration Release \
+            -sdk iphoneos SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -n 40
+          test -d build/Release-iphoneos/Juken5.app
+
+      - name: Kemas menjadi IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Juken5.app Payload/
+          zip -qry Juken5.ipa Payload
+          ls -lh Juken5.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Juken5-ipa
+          path: Juken5.ipa
+          retention-days: 30
