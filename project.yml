@@ -2,13 +2,13 @@ name: Juken5
 options:
   bundleIdPrefix: id.juken5logger
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -19,9 +19,6 @@ targets:
     platform: iOS
     sources:
       - path: Juken5
-      - path: Web
-        type: folder
-        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: Juken5
@@ -41,6 +38,10 @@ targets:
         UIViewControllerBasedStatusBarAppearance: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSBluetoothAlwaysUsageDescription: "Juken 5+ memakai Bluetooth Low Energy (BLE) untuk terhubung ke ESP32 (Juken5-iOS) dan membaca data ECU."
+        NSBluetoothPeripheralUsageDescription: "Juken 5+ memakai Bluetooth untuk terhubung ke modul ECU ESP32."
         NSLocalNetworkUsageDescription: "Juken 5+ terhubung ke ESP32 (Wi-Fi Juken5-Logger) untuk membaca data ECU."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

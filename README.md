@@ -1,45 +1,23 @@
-# Juken 5+ untuk iPhone
+# Juken 5++ Pro untuk iPhone (SwiftUI Native v2.0)
 
-Aplikasi iPhone (IPA untuk sideload) yang menampilkan dashboard Juken 5+ dan terhubung ke
-ESP32 **Juken5Mode** lewat Wi-Fi (`ws://192.168.4.1/ws`).
+Aplikasi **SwiftUI Native** murni iOS (IPA untuk sideload) dengan menu lengkap bergaya **APK Juken 5+** serta dukungan ganda **Bluetooth BLE (`Juken5-iOS`)** dan **Wi-Fi (`Juken5-Logger`)**.
 
-| Bagian | Isi |
-|---|---|
-| `Juken5/` | Cangkang Swift: WKWebView layar penuh, layar tetap menyala, unduhan CSV ke lembar Bagikan |
-| `Web/` | Web app (JavaScript/CSS) yang dibundel di dalam aplikasi |
-| `project.yml` | Definisi proyek Xcode (dibuat otomatis oleh XcodeGen) |
-| `.github/workflows/build-ipa.yml` | Build IPA di GitHub Actions (macOS) |
+## Fitur Utama
+- **Koneksi Ganda + Simulator:**
+  - **Bluetooth BLE (Nordic UART Service):** konek ke ESP32 `Juken5-iOS` tanpa mematikan paket data seluler iPhone.
+  - **Wi-Fi WebSocket:** konek ke `ws://192.168.4.1/ws` pada jaringan `Juken5-Logger`.
+  - **Simulator ECU:** dilengkapi rig bukaan gas & dyno pull dengan preset map **Vario 125 KZR Bore-Up 59mm**.
+- **GET MAP (100% Read-Only Aman):**
+  - Membaca penuh blok `#B1#` (1.022 byte: Limiter, TPS Min/Max, Fuel/Ign Start, Warm-Up, Idle/Decel/Jet Fuel, Dwell, Fan & Overheat) dan `#B2#` (10.258 byte: 5 tabel 21×61) beserta verifikasi CRC32 STM32.
+- **Semua Menu Utama Juken 5+:**
+  - **Live Meter** (Tachometer radial, spektrum AFR, TPS, 6 kartu sensor, perekam cepat)
+  - **Mapping Live** (Tabel 2D real-time dengan crosshair sel aktif berjalan mengikuti RPM & TPS motor)
+  - **Base Map, Fuel Correction, Effective Bensin & Duty %, Ignition Timing, Injector Timing** (Tabel Heatmap Canvas 120fps, kurva 2D, mode pembanding selisih `FILE - ECU`, & edit blok di mode `FILE DATA`)
+  - **Fuel & Ignition Start, Warm Up (dengan deteksi peringatan +23°), Idle / Decel / Jet Fuel, ECU Limiter & Fan/Overheat, Dwell & Kalibrasi TPS**
+  - **Data Logger, Sinkronisasi Blackbox Mode Saku ESP32, & AFR History Heatmap**
+  - **File Data Manager & Ekspor CSV Excel**
 
-## Mengunduh IPA
-
-1. Buka repo ini di GitHub → tab **Actions** → run **Build IPA** terbaru yang berstatus hijau.
-2. Di bagian **Artifacts**, unduh **Juken5-ipa** (berupa ZIP berisi `Juken5.ipa`).
-3. Ekstrak ZIP tersebut.
-
-## Sideload ke iPhone
-
-**Sideloadly (Windows):**
-1. Pasang [Sideloadly](https://sideloadly.io) dan iTunes versi dari situs Apple (bukan Microsoft Store).
-2. Colok iPhone, buka Sideloadly, seret `Juken5.ipa`, isi Apple ID, klik **Start**.
-3. Di iPhone: **Pengaturan → Umum → VPN & Manajemen Perangkat** → percayai Apple ID kamu.
-4. iOS 16 ke atas: aktifkan **Pengaturan → Privasi & Keamanan → Mode Pengembang**.
-
-Dengan Apple ID gratis, aplikasi harus dipasang ulang setiap **7 hari** (AltStore/SideStore bisa
-memperbaruinya otomatis).
-
-## Pemakaian
-
-1. Nyalakan ESP32 (mode Logger), sambungkan iPhone ke Wi-Fi **Juken5-Logger**.
-2. Buka aplikasi **Juken 5+**. Saat pertama kali, izinkan akses **Jaringan Lokal**.
-   Kalau tidak sengaja ditolak: **Pengaturan → Juken 5+ → Jaringan Lokal** → aktifkan.
-
-## Memperbarui web app
-
-Dari folder proyek induk:
-
-```powershell
-python work\optimize_web.py          # bangun ulang web app
-powershell -File juken5-ios\tools\sync-web.ps1   # salin ke Web/ + render ikon
-```
-
-Lalu commit dan push; GitHub Actions membuat IPA baru otomatis.
+## Cara Build & Pasang IPA
+1. Push commit ke branch `main` (misal lewat **GitHub Desktop**).
+2. Buka tab **Actions** di GitHub → pilih run **Build IPA** terbaru yang hijau → unduh **Juken5-ipa** di bagian *Artifacts*.
+3. Ekstrak `Juken5.ipa`, lalu sideload ke iPhone memakai **Sideloadly** atau **AltStore**.
