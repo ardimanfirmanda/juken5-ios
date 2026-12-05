@@ -172,6 +172,7 @@ final class JukenStore: ObservableObject {
 
     private var traceSeq: Int = 1
     private var packetCounter: Int = 0
+    private var keepAliveTickCount: Int = 0
     private var lastHzCheck: Date = Date()
     private var waiters: [String: CheckedContinuation<Void, Error>] = [:]
 
@@ -386,7 +387,7 @@ final class JukenStore: ObservableObject {
         hasLoadedEcuMap = true
         crcVerified = true
         connectionStage = "Simulasi Aktif · LiveFast"
-        espStatus = EspPocketStatus(recording: false, autoRecordOnEngine: true, currentSamples: 0, currentDurationMs: 0, freeKb: 1320, usedKb: 88)
+        espStatus = EspPocketStatus(recording: false, autoRecordOnEngine: true, currentSamples: 0, currentDurationMs: 0, freeKb: 1320, usedKb: 88, ecuConnected: true, demoMode: false, ecuBaud: 115200)
         startSimulatorLoop()
     }
 
@@ -423,14 +424,19 @@ final class JukenStore: ObservableObject {
     }
 
     private func initialHandshakeAndLive() async {
-        sendCommand("1616")
-        try? await waitForToken("9616", timeoutSec: 2.0)
-        sendCommand("1501;0")
-        try? await waitForToken("B1", timeoutSec: 3.0)
-        sendCommand("160A")
+        // Sinkronkan waktu, status ESP32, dan daftar log Mode Saku seketika tanpa menunggu ECU
         sendCommand("@ESP:TIME;\(Int64(Date().timeIntervalSince1970 * 1000))", log: false)
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
+
+        // Coba sapa ECU (atau Mode Demo ESP32); jika kontak motor OFF, langsung lepas ke mode standby/scan
+        sendCommand("1616")
+        let gotGreeting = (try? await waitForToken("9616", timeoutSec: 1.5)) != nil
+        if gotGreeting {
+            sendCommand("1501;0")
+            try? await waitForToken("B1", timeoutSec: 3.5)
+        }
+        sendCommand("160A")
         startKeepAlive()
     }
 
@@ -463,31 +469,49 @@ final class JukenStore: ObservableObject {
             return
         }
 
+        defer {
+            isGettingMap = false
+            // Selalu kirim 160A agar ESP32 kembali ke mode stream & mereset masa tunggu transfer
+            sendCommand("160A")
+            startKeepAlive()
+        }
+
         do {
-            assembler.reset()
             sendCommand("160B")
             try? await waitForToken("1A00", timeoutSec: 0.8)
+            try? await Task.sleep(nanoseconds: 65_000_000)
+            assembler.reset()
 
             getMapProgress = 0.10
             getMapStatusText = "Handshake ECU (1616)..."
             sendCommand("1616")
-            try? await waitForToken("9616", timeoutSec: 2.2)
+            do {
+                try await waitForToken("9616", timeoutSec: 2.5)
+            } catch {
+                throw NSError(
+                    domain: "JukenNoEcu",
+                    code: -3,
+                    userInfo: [NSLocalizedDescriptionKey: "ECU belum merespon — pastikan kontak motor ON (atau nyalakan Mode Demo ESP32)"]
+                )
+            }
 
             getMapProgress = 0.18
             getMapStatusText = "Membaca Blok #B1# (Kalibrasi, Limiter, Warm-Up)..."
             sendCommand("1501;0")
-            try await waitForToken("B1", timeoutSec: 5.0)
+            try await waitForToken("B1", timeoutSec: 6.0)
 
             getMapProgress = 0.30
             getMapStatusText = "Membaca Blok #B2# (Base, Koreksi, Ign, Inj)..."
             sendCommand("1502;1")
-            try await waitForToken("B2", timeoutSec: 12.0)
+            try await waitForToken("B2", timeoutSec: 15.0)
 
             getMapProgress = 0.95
             getMapStatusText = "Verifikasi CRC32 (1500)..."
             sendCommand("1500")
-            try? await waitForToken("9500", timeoutSec: 2.5)
+            try? await waitForToken("9500", timeoutSec: 3.0)
 
+            ecuMap.name = "\(ecuMap.ecuModelName) (Data ECU)"
+            ecuMap.updatedAt = Date()
             hasLoadedEcuMap = true
             activeSource = .ecuData
             getMapProgress = 1.0
@@ -495,21 +519,22 @@ final class JukenStore: ObservableObject {
             showToast("GET MAP Berhasil! Semua tabel ECU telah dimuat.")
         } catch {
             getMapStatusText = "GET MAP Gagal: \(error.localizedDescription)"
-            showToast("GET MAP gagal/timeout — pastikan kontak motor ON")
+            showToast(error.localizedDescription)
         }
-
-        isGettingMap = false
-        sendCommand("160A")
-        startKeepAlive()
     }
 
     private func startKeepAlive() {
         stopKeepAlive()
         guard connectionMode != .simulator else { return }
-        keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: true) { [weak self] _ in
+        keepAliveTickCount = 0
+        keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 4.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isConnected, !self.isGettingMap else { return }
+                guard let self, self.isConnected, !self.isGettingMap, self.downloadingEspId == nil else { return }
+                self.keepAliveTickCount += 1
                 self.sendCommand("1B00", log: false)
+                if self.keepAliveTickCount % 2 == 0 {
+                    self.sendCommand("@ESP:STATUS", log: false)
+                }
             }
         }
     }
@@ -671,14 +696,29 @@ final class JukenStore: ObservableObject {
         case "STATUS":
             let f = arg.split(separator: ";").map(String.init)
             if f.count >= 6 {
+                let ecuLocked = f.count > 6 ? (f[6] == "1") : espStatus.ecuConnected
+                let isDemo = f.count > 7 ? (f[7] == "1") : espStatus.demoMode
+                let baud = f.count > 8 ? (Int(f[8]) ?? espStatus.ecuBaud) : espStatus.ecuBaud
                 espStatus = EspPocketStatus(
                     recording: f[0] == "1",
                     autoRecordOnEngine: f[1] == "1",
                     currentSamples: Int(f[2]) ?? 0,
                     currentDurationMs: Int(f[3]) ?? 0,
                     freeKb: Int(f[4]) ?? 0,
-                    usedKb: Int(f[5]) ?? 0
+                    usedKb: Int(f[5]) ?? 0,
+                    ecuConnected: ecuLocked,
+                    demoMode: isDemo,
+                    ecuBaud: baud
                 )
+                if connectionMode != .simulator && isConnected && !isGettingMap {
+                    if ecuLocked {
+                        connectionStage = "ECU Terkunci · \(baud) bps"
+                    } else if isDemo {
+                        connectionStage = "ESP32 Mode Demo Aktif"
+                    } else {
+                        connectionStage = "ESP32 Siap · Menunggu Soket ECU"
+                    }
+                }
             }
         case "LIST_BEGIN":
             pendingEspList = []
@@ -704,6 +744,8 @@ final class JukenStore: ObservableObject {
                 var title = id
                 var started = Date()
                 var lim = ecuMap.limiterRpm
+                var modelName = ecuMap.ecuModelName
+                var parsedMarkers: [LogMarker] = []
                 if let jd = jsonStr.data(using: .utf8),
                    let obj = try? JSONSerialization.jsonObject(with: jd) as? [String: Any] {
                     if let t = obj["title"] as? String, !t.isEmpty { title = t }
@@ -711,8 +753,15 @@ final class JukenStore: ObservableObject {
                         started = Date(timeIntervalSince1970: st / 1000.0)
                     }
                     if let l = obj["limiterRpm"] as? Int { lim = l }
+                    if let m = obj["ecuModel"] as? String, !m.isEmpty { modelName = m }
+                    if let rawMarkers = obj["markers"] as? [[String: Any]],
+                       JSONSerialization.isValidJSONObject(rawMarkers),
+                       let mData = try? JSONSerialization.data(withJSONObject: rawMarkers),
+                       let decoded = try? JSONDecoder().decode([LogMarker].self, from: mData) {
+                        parsedMarkers = decoded
+                    }
                 }
-                pendingEspDownload = (id, title, started, lim, ecuMap.ecuModelName, [], [])
+                pendingEspDownload = (id, title, started, lim, modelName, [], parsedMarkers)
             }
         case "DATA":
             if let semi2 = arg.firstIndex(of: ";"), var cur = pendingEspDownload {
@@ -776,6 +825,31 @@ final class JukenStore: ObservableObject {
     func setEspAutoRecord(_ enabled: Bool) {
         espStatus.autoRecordOnEngine = enabled
         sendCommand("@ESP:AUTO_REC;\(enabled ? 1 : 0)", log: false)
+    }
+
+    func toggleEspDemoMode() {
+        guard connectionMode != .simulator, isConnected else {
+            showToast("Sambungkan BLE / Wi-Fi ke ESP32 terlebih dahulu")
+            return
+        }
+        sendCommand("@ESP:DEMO;TOGGLE", log: false)
+    }
+
+    func startEspPocketRecording() {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        sendCommand("@ESP:REC_START;Log Saku \(df.string(from: Date()))", log: false)
+        sendCommand("@ESP:STATUS", log: false)
+    }
+
+    func markEspPocketRecording() {
+        sendCommand("@ESP:REC_MARK;Tanda HP", log: false)
+        showToast("Tanda dikirim ke memori Mode Saku ESP32")
+    }
+
+    func stopEspPocketRecording() {
+        sendCommand("@ESP:REC_STOP", log: false)
+        sendCommand("@ESP:STATUS", log: false)
     }
 
     // MARK: - Simulator Fisika Motor (Vario 125 KZR 59mm CVT)

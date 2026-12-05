@@ -292,12 +292,25 @@ struct DataLoggerAndAfrView: View {
                             .font(.system(size: 11, weight: .heavy, design: .monospaced))
                             .foregroundColor(JukenTheme.green)
                         Spacer()
+                        StatusPill(
+                            label: store.espStatus.recording ? "MEREKAM SAKU" : "SIAGA",
+                            color: store.espStatus.recording ? JukenTheme.red : JukenTheme.green
+                        )
                         Button("Segarkan") {
                             store.refreshEspBlackbox()
                         }
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(JukenTheme.amber)
                     }
+
+                    if store.espStatus.recording {
+                        Text(String(format: "Sesi aktif di ESP32: %d sampel · %.1f dtk",
+                                    store.espStatus.currentSamples,
+                                    Double(store.espStatus.currentDurationMs) / 1000.0))
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(JukenTheme.amber)
+                    }
+
                     Toggle(isOn: Binding(
                         get: { store.espStatus.autoRecordOnEngine },
                         set: { store.setEspAutoRecord($0) }
@@ -307,6 +320,50 @@ struct DataLoggerAndAfrView: View {
                             .foregroundColor(JukenTheme.textPrimary)
                     }
                     .tint(JukenTheme.green)
+
+                    if store.connectionMode != .simulator && store.isConnected {
+                        HStack(spacing: 8) {
+                            if store.espStatus.recording {
+                                Button {
+                                    store.markEspPocketRecording()
+                                } label: {
+                                    Label("TANDA SAKU", systemImage: "flag.fill")
+                                        .font(.system(size: 11, weight: .heavy))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(JukenTheme.amber)
+                                        .foregroundColor(.black)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+
+                                Button {
+                                    store.stopEspPocketRecording()
+                                } label: {
+                                    Label("STOP REKAM ESP32", systemImage: "stop.fill")
+                                        .font(.system(size: 11, weight: .heavy))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(JukenTheme.red)
+                                        .foregroundColor(.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                            } else {
+                                Button {
+                                    store.startEspPocketRecording()
+                                } label: {
+                                    Label("MULAI REKAM DI FLASH ESP32", systemImage: "externaldrive.fill.badge.plus")
+                                        .font(.system(size: 11, weight: .heavy))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(JukenTheme.surfaceElevated)
+                                        .foregroundColor(JukenTheme.green)
+                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.green.opacity(0.45), lineWidth: 1))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .disabled(store.espStatus.demoMode)
+                            }
+                        }
+                    }
 
                     Text("Ruang bebas ESP32: \(store.espStatus.freeKb) KB · Terpakai: \(store.espStatus.usedKb) KB")
                         .font(.system(size: 10, design: .monospaced))

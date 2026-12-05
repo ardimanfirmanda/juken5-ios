@@ -288,6 +288,9 @@ struct EspPocketStatus: Equatable {
     var currentDurationMs: Int = 0
     var freeKb: Int = 0
     var usedKb: Int = 0
+    var ecuConnected: Bool = false
+    var demoMode: Bool = false
+    var ecuBaud: Int = 115200
 }
 
 struct EspPocketLogSummary: Codable, Equatable, Identifiable {

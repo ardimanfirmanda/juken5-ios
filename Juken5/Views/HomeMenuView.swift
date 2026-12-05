@@ -107,9 +107,9 @@ struct HomeMenuView: View {
                         Text(shortConnTitle)
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(JukenTheme.textPrimary)
-                        Text(store.isConnected ? "TERHUBUNG" : "TERPUTUS")
+                        Text(shortConnSubLabel)
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundColor(store.isConnected ? JukenTheme.green : JukenTheme.red)
+                            .foregroundColor(shortConnSubColor)
                     }
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.system(size: 13, weight: .bold))
@@ -130,6 +130,22 @@ struct HomeMenuView: View {
         case .wifi: return "Wi-Fi AP"
         case .simulator: return "Simulasi"
         }
+    }
+
+    private var shortConnSubLabel: String {
+        guard store.isConnected else { return "TERPUTUS" }
+        guard store.connectionMode != .simulator else { return "TERHUBUNG" }
+        if store.espStatus.ecuConnected { return "ECU AKTIF" }
+        if store.espStatus.demoMode { return "DEMO ESP" }
+        return "SCAN ECU"
+    }
+
+    private var shortConnSubColor: Color {
+        guard store.isConnected else { return JukenTheme.red }
+        guard store.connectionMode != .simulator else { return JukenTheme.green }
+        if store.espStatus.ecuConnected { return JukenTheme.green }
+        if store.espStatus.demoMode { return JukenTheme.cyan }
+        return JukenTheme.amber
     }
 
     private var ecuControlDeck: some View {

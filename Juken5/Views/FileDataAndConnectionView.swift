@@ -12,6 +12,9 @@ struct ConnectionSheetView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     currentStatusCard
+                    if store.connectionMode != .simulator && store.isConnected {
+                        espHardwareControlCard
+                    }
                     bleSectionCard
                     wifiSectionCard
                     simulatorCard
@@ -54,6 +57,61 @@ struct ConnectionSheetView: View {
         }
     }
 
+    private var espHardwareControlCard: some View {
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("STATUS HARDWARE ESP32 (Juken5Mode)", systemImage: "memorychip")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.amber)
+                    Spacer()
+                    StatusPill(
+                        label: store.espStatus.ecuConnected ? "ECU LOCKED" : (store.espStatus.demoMode ? "DEMO OLED" : "SCAN UART"),
+                        color: store.espStatus.ecuConnected ? JukenTheme.green : (store.espStatus.demoMode ? JukenTheme.cyan : JukenTheme.amber)
+                    )
+                }
+
+                Text(
+                    store.espStatus.ecuConnected
+                    ? "Soket ECU terkunci pada \(store.espStatus.ecuBaud) bps · Memori bebas \(store.espStatus.freeKb) KB"
+                    : "Baud aktif \(store.espStatus.ecuBaud) bps · Memori bebas \(store.espStatus.freeKb) KB"
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(JukenTheme.textSecondary)
+
+                HStack(spacing: 8) {
+                    Button {
+                        store.toggleEspDemoMode()
+                    } label: {
+                        Label(
+                            store.espStatus.demoMode ? "MATIKAN DEMO ESP32" : "TES DEMO ESP32 (TANPA MOTOR)",
+                            systemImage: store.espStatus.demoMode ? "pause.circle.fill" : "play.circle.fill"
+                        )
+                        .font(.system(size: 11, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(store.espStatus.demoMode ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                        .foregroundColor(store.espStatus.demoMode ? .black : JukenTheme.cyan)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.cyan.opacity(0.45), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .disabled(store.espStatus.ecuConnected || store.espStatus.recording)
+
+                    Button {
+                        store.refreshEspBlackbox()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .bold))
+                            .padding(9)
+                            .background(JukenTheme.surfaceElevated)
+                            .foregroundColor(JukenTheme.textPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+        }
+    }
+
     private var bleSectionCard: some View {
         JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
@@ -67,7 +125,7 @@ struct ConnectionSheetView: View {
                         .foregroundColor(JukenTheme.textSecondary)
                 }
 
-                Text("Konek langsung via Bluetooth ke ESP32 (nama: Juken5-iOS) sehingga paket data seluler / internet iPhone tetap jalan seperti biasa.")
+                Text("Pastikan OLED ESP32 berada di mode Logger (WiFi+OLED) — tahan tombol BOOT 1,5 detik di ESP32 bila masih di BT Bridge. Konek langsung ke Juken5-iOS via BLE agar internet seluler iPhone tetap jalan.")
                     .font(.system(size: 11))
                     .foregroundColor(JukenTheme.textSecondary)
 
