@@ -15,9 +15,9 @@ struct ConnectionSheetView: View {
                     if store.connectionMode != .simulator && store.isConnected {
                         espHardwareControlCard
                     }
-                    bleSectionCard
                     wifiSectionCard
                     simulatorCard
+                    bleOptionalCard
                 }
                 .padding(14)
             }
@@ -31,7 +31,6 @@ struct ConnectionSheetView: View {
             }
             .onAppear {
                 wifiInput = store.wifiUrl
-                store.scanBLE(allDevices: false)
             }
         }
         .preferredColorScheme(.dark)
@@ -112,86 +111,16 @@ struct ConnectionSheetView: View {
         }
     }
 
-    private var bleSectionCard: some View {
-        JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("BLUETOOTH BLE (DIREKOMENDASIKAN)", systemImage: "dot.radiowaves.left.and.right")
-                        .font(.system(size: 12, weight: .heavy))
-                        .foregroundColor(JukenTheme.green)
-                    Spacer()
-                    Text(store.bleStateText)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(JukenTheme.textSecondary)
-                }
-
-                Text("Pastikan OLED ESP32 berada di mode Logger (WiFi+OLED) — tahan tombol BOOT 1,5 detik di ESP32 bila masih di BT Bridge. Konek langsung ke Juken5-iOS via BLE agar internet seluler iPhone tetap jalan.")
-                    .font(.system(size: 11))
-                    .foregroundColor(JukenTheme.textSecondary)
-
-                HStack(spacing: 8) {
-                    Button {
-                        store.connectBLEAuto()
-                    } label: {
-                        Text("AUTO-KONEK Juken5-iOS")
-                            .font(.system(size: 12, weight: .heavy))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(JukenTheme.green)
-                            .foregroundColor(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-
-                    Button {
-                        store.scanBLE(allDevices: true)
-                    } label: {
-                        Text("SCAN SEMUA")
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 9)
-                            .background(JukenTheme.surfaceElevated)
-                            .foregroundColor(JukenTheme.textPrimary)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-
-                if !store.discoveredBLE.isEmpty {
-                    Divider().background(JukenTheme.border)
-                    ForEach(store.discoveredBLE) { dev in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(dev.name)
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(JukenTheme.textPrimary)
-                                Text("Sinyal \(dev.rssi) dBm")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(JukenTheme.textSecondary)
-                            }
-                            Spacer()
-                            Button("Sambungkan") {
-                                store.connectBLEDevice(dev)
-                                dismiss()
-                            }
-                            .font(.system(size: 11, weight: .heavy))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(JukenTheme.amber)
-                            .foregroundColor(.black)
-                            .clipShape(Capsule())
-                        }
-                        .padding(.vertical, 3)
-                    }
-                }
-            }
-        }
-    }
-
     private var wifiSectionCard: some View {
         JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                Label("WI-FI ESP32 (Juken5-Logger)", systemImage: "wifi")
+                Label("WI-FI ESP32 (MODE LOGGER — UTAMA)", systemImage: "wifi")
                     .font(.system(size: 12, weight: .heavy))
-                    .foregroundColor(JukenTheme.cyan)
+                    .foregroundColor(JukenTheme.green)
+
+                Text("1. Pastikan OLED ESP32 di mode Logger (WiFi+OLED) — tahan BOOT 1,5 dtk jika masih di BT Bridge.\n2. Hubungkan Wi-Fi iPhone ke Juken5-Logger (sandi: aa112233), lalu ketuk tombol di bawah.")
+                    .font(.system(size: 11))
+                    .foregroundColor(JukenTheme.textSecondary)
 
                 TextField("ws://192.168.4.1/ws", text: $wifiInput)
                     .font(.system(size: 13, design: .monospaced))
@@ -207,15 +136,93 @@ struct ConnectionSheetView: View {
                         if store.isConnected { dismiss() }
                     }
                 } label: {
-                    Text("SAMBUNGKAN WI-FI WEBSOCKET")
+                    Text("SAMBUNGKAN WI-FI ESP32")
                         .font(.system(size: 12, weight: .heavy))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(JukenTheme.cyan)
+                        .padding(.vertical, 10)
+                        .background(JukenTheme.green)
                         .foregroundColor(.black)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
+        }
+    }
+
+    private var bleOptionalCard: some View {
+        JukenCard(padding: 12) {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Hanya untuk firmware khusus BLE NUS (bukan mode Logger Wi-Fi murni).")
+                            .font(.system(size: 10))
+                            .foregroundColor(JukenTheme.textSecondary)
+                        Spacer()
+                        Text(store.bleStateText)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(JukenTheme.textMuted)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            store.connectBLEAuto()
+                        } label: {
+                            Text("AUTO-KONEK BLE")
+                                .font(.system(size: 11, weight: .heavy))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(JukenTheme.surfaceElevated)
+                                .foregroundColor(JukenTheme.cyan)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+
+                        Button {
+                            store.scanBLE(allDevices: true)
+                        } label: {
+                            Text("SCAN SEMUA")
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(JukenTheme.surfaceElevated)
+                                .foregroundColor(JukenTheme.textPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+
+                    if !store.discoveredBLE.isEmpty {
+                        Divider().background(JukenTheme.border)
+                        ForEach(store.discoveredBLE) { dev in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(dev.name)
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(JukenTheme.textPrimary)
+                                    Text("Sinyal \(dev.rssi) dBm")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundColor(JukenTheme.textSecondary)
+                                }
+                                Spacer()
+                                Button("Sambungkan") {
+                                    store.connectBLEDevice(dev)
+                                    dismiss()
+                                }
+                                .font(.system(size: 11, weight: .heavy))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(JukenTheme.amber)
+                                .foregroundColor(.black)
+                                .clipShape(Capsule())
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                Label("BLUETOOTH BLE (OPSIONAL / CADANGAN)", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(JukenTheme.textSecondary)
+            }
+            .tint(JukenTheme.textSecondary)
         }
     }
 

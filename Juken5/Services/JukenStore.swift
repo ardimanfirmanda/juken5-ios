@@ -161,6 +161,7 @@ final class JukenStore: ObservableObject {
 
     private let ble = BLETransport()
     private let assembler = JukenStreamAssembler()
+    private var wsSession: URLSession?
     private var wsTask: URLSessionWebSocketTask?
     private var wsReceiveTask: Task<Void, Never>?
     private var keepAliveTimer: Timer?
@@ -318,8 +319,13 @@ final class JukenStore: ObservableObject {
             return
         }
         connectionStage = "Menyambung Wi-Fi \(wifiUrl)..."
-        let session = URLSession(configuration: .default)
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 5
+        cfg.waitsForConnectivity = false
+        let session = URLSession(configuration: cfg)
+        wsSession = session
         let task = session.webSocketTask(with: url)
+        task.maximumMessageSize = 1_048_576
         wsTask = task
         task.resume()
 
@@ -341,6 +347,8 @@ final class JukenStore: ObservableObject {
             isConnected = false
             wsTask?.cancel()
             wsTask = nil
+            wsSession?.invalidateAndCancel()
+            wsSession = nil
             connectionStage = "Gagal konek Wi-Fi ESP32"
             showToast("Pastikan iPhone tersambung ke Wi-Fi Juken5-Logger")
         }
@@ -399,6 +407,8 @@ final class JukenStore: ObservableObject {
         wsReceiveTask = nil
         wsTask?.cancel(with: .goingAway, reason: nil)
         wsTask = nil
+        wsSession?.invalidateAndCancel()
+        wsSession = nil
         ble.disconnect()
         assembler.reset()
         isConnected = false
