@@ -53,9 +53,13 @@ struct FuelIgnitionStartView: View {
 
                 JukenCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("KURVA FUEL START (0–150 °C)")
-                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                            .foregroundColor(JukenTheme.cyan)
+                        HStack {
+                            Text("KURVA FUEL START (0–150 °C)")
+                                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                                .foregroundColor(JukenTheme.cyan)
+                            Spacer()
+                            TrailControlPills(hasTrail: store.trailMaxTempHits > 0)
+                        }
                         Chart {
                             ForEach(0..<16, id: \.self) { i in
                                 LineMark(
@@ -67,11 +71,17 @@ struct FuelIgnitionStartView: View {
                                     x: .value("Suhu °C", Double(JukenAxes.temp[i])),
                                     y: .value("Tambahan (ms)", store.currentMap.fuelStartMs[i])
                                 )
-                                .foregroundStyle(JukenTheme.amber)
+                                .foregroundStyle(
+                                    (store.showMapTrail && store.trailTempHits[i] > 0)
+                                        ? JukenTheme.trailFillColor(intensity: JukenTheme.trailIntensity(hits: store.trailTempHits[i], maxHits: store.trailMaxTempHits))
+                                        : JukenTheme.amber
+                                )
                             }
-                            RuleMark(x: .value("EOT Aktual", store.live.eot))
-                                .foregroundStyle(JukenTheme.green)
-                                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            if store.isConnected && store.live.eot > 0 {
+                                RuleMark(x: .value("EOT Aktual", store.live.eot))
+                                    .foregroundStyle(JukenTheme.green)
+                                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            }
                         }
                         .frame(height: 150)
 
@@ -79,7 +89,9 @@ struct FuelIgnitionStartView: View {
                             tempRow(
                                 tempC: JukenAxes.temp[idx],
                                 valueText: String(format: "+%.2f ms", store.currentMap.fuelStartMs[idx]),
-                                isCurrentTemp: JukenAxes.nearestTempIdx(store.live.eot) == idx,
+                                isCurrentTemp: store.isConnected && store.live.rpm >= 300 && store.live.eot > 0 && JukenAxes.nearestTempIdx(store.live.eot) == idx,
+                                trailHits: store.trailTempHits[idx],
+                                trailMaxHits: store.trailMaxTempHits,
                                 onMinus: {
                                     store.updateCurrentMap {
                                         $0.fuelStartMs[idx] = max(0.0, (($0.fuelStartMs[idx] - 0.10) * 100).rounded() / 100)
@@ -167,9 +179,10 @@ struct WarmUpEditorView: View {
                                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                                 .foregroundColor(tab == 0 ? JukenTheme.amber : JukenTheme.cyan)
                             Spacer()
-                            Text(String(format: "EOT Live: %.1f°C", store.live.eot))
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            Text(store.isConnected && store.live.eot > 0 ? String(format: "EOT: %.1f°C", store.live.eot) : "EOT: --")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
                                 .foregroundColor(JukenTheme.green)
+                            TrailControlPills(hasTrail: store.trailMaxTempHits > 0)
                         }
 
                         Chart {
@@ -184,20 +197,29 @@ struct WarmUpEditorView: View {
                                     x: .value("Suhu °C", Double(JukenAxes.temp[i])),
                                     y: .value("Add", yVal)
                                 )
-                                .foregroundStyle(tab == 0 && yVal > 8 ? JukenTheme.red : JukenTheme.green)
+                                .foregroundStyle(
+                                    (store.showMapTrail && store.trailTempHits[i] > 0)
+                                        ? JukenTheme.trailFillColor(intensity: JukenTheme.trailIntensity(hits: store.trailTempHits[i], maxHits: store.trailMaxTempHits))
+                                        : (tab == 0 && yVal > 8 ? JukenTheme.red : JukenTheme.green)
+                                )
                             }
-                            RuleMark(x: .value("EOT", store.live.eot))
-                                .foregroundStyle(JukenTheme.green)
-                                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            if store.isConnected && store.live.eot > 0 {
+                                RuleMark(x: .value("EOT", store.live.eot))
+                                    .foregroundStyle(JukenTheme.green)
+                                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            }
                         }
                         .frame(height: 150)
 
                         ForEach(0..<16, id: \.self) { idx in
+                            let isLiveTemp = store.isConnected && store.live.rpm >= 300 && store.live.eot > 0 && JukenAxes.nearestTempIdx(store.live.eot) == idx
                             if tab == 0 {
                                 tempRow(
                                     tempC: JukenAxes.temp[idx],
                                     valueText: String(format: "+%.1f°", store.currentMap.ignWarmUpDeg[idx]),
-                                    isCurrentTemp: JukenAxes.nearestTempIdx(store.live.eot) == idx,
+                                    isCurrentTemp: isLiveTemp,
+                                    trailHits: store.trailTempHits[idx],
+                                    trailMaxHits: store.trailMaxTempHits,
                                     onMinus: {
                                         store.updateCurrentMap {
                                             $0.ignWarmUpDeg[idx] = max(-10.0, (($0.ignWarmUpDeg[idx] - 0.5) * 10).rounded() / 10)
@@ -213,7 +235,9 @@ struct WarmUpEditorView: View {
                                 tempRow(
                                     tempC: JukenAxes.temp[idx],
                                     valueText: String(format: "+%.2f ms", store.currentMap.fuelWarmUpMs[idx]),
-                                    isCurrentTemp: JukenAxes.nearestTempIdx(store.live.eot) == idx,
+                                    isCurrentTemp: isLiveTemp,
+                                    trailHits: store.trailTempHits[idx],
+                                    trailMaxHits: store.trailMaxTempHits,
                                     onMinus: {
                                         store.updateCurrentMap {
                                             $0.fuelWarmUpMs[idx] = max(0.0, (($0.fuelWarmUpMs[idx] - 0.10) * 100).rounded() / 100)
@@ -420,9 +444,13 @@ struct DwellAndTpsView: View {
 
                 JukenCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("KURVA DWELL KOIL PENGAPIAN (ms)")
-                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                            .foregroundColor(JukenTheme.purple)
+                        HStack {
+                            Text("KURVA DWELL KOIL (ms)")
+                                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                                .foregroundColor(JukenTheme.purple)
+                            Spacer()
+                            TrailControlPills(hasTrail: store.trailMaxRpmColHits > 0)
+                        }
 
                         Chart {
                             ForEach(0..<41, id: \.self) { c in
@@ -432,15 +460,23 @@ struct DwellAndTpsView: View {
                                 )
                                 .foregroundStyle(JukenTheme.purple)
                             }
+                            if store.isConnected && store.live.rpm >= 1000 {
+                                RuleMark(x: .value("Live RPM", store.live.rpm))
+                                    .foregroundStyle(JukenTheme.green)
+                                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            }
                         }
                         .frame(height: 140)
 
+                        let dwellMax = store.dwellMaxBucketHits
                         ForEach(stride(from: 0, to: 41, by: 4).map { $0 }, id: \.self) { c in
                             tempRow(
                                 tempC: JukenAxes.rpm[c],
                                 unitLabel: "RPM",
                                 valueText: String(format: "%.2f ms", store.currentMap.dwellMs[c]),
-                                isCurrentTemp: abs(store.live.activeRpmCol - c) <= 1,
+                                isCurrentTemp: store.isConnected && store.live.rpm >= 300 && abs(store.live.activeRpmCol - c) <= 1,
+                                trailHits: store.dwellBucketHits(centerCol: c),
+                                trailMaxHits: dwellMax,
                                 onMinus: {
                                     store.updateCurrentMap {
                                         for k in max(0, c - 1)...min(60, c + 2) {
@@ -497,6 +533,42 @@ struct SourceSwitchHeader: View {
     }
 }
 
+private struct TrailControlPills: View {
+    @EnvironmentObject private var store: JukenStore
+    let hasTrail: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button {
+                store.showMapTrail.toggle()
+            } label: {
+                Text("JEJAK")
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(store.showMapTrail ? JukenTheme.red.opacity(0.24) : JukenTheme.surfaceElevated)
+                    .foregroundColor(store.showMapTrail ? JukenTheme.red : JukenTheme.textSecondary)
+                    .overlay(Capsule().stroke(store.showMapTrail ? JukenTheme.red : JukenTheme.border, lineWidth: 0.9))
+                    .clipShape(Capsule())
+            }
+            if hasTrail {
+                Button {
+                    store.resetTrailHistory()
+                } label: {
+                    Text("RESET")
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(JukenTheme.surfaceElevated)
+                        .foregroundColor(JukenTheme.textPrimary)
+                        .overlay(Capsule().stroke(JukenTheme.red.opacity(0.5), lineWidth: 0.9))
+                        .clipShape(Capsule())
+                }
+            }
+        }
+    }
+}
+
 struct StepPillStyle: ButtonStyle {
     let color: Color
 
@@ -505,9 +577,14 @@ struct StepPillStyle: ButtonStyle {
             .font(.system(size: 12, weight: .heavy, design: .monospaced))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(color.opacity(configuration.isPressed ? 0.35 : 0.18))
+            .background(
+                ZStack {
+                    JukenTheme.bg.opacity(0.65)
+                    color.opacity(configuration.isPressed ? 0.35 : 0.20)
+                }
+            )
             .foregroundColor(color)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.45), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.55), lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
@@ -518,10 +595,21 @@ private func tempRow(
     unitLabel: String = "°C",
     valueText: String,
     isCurrentTemp: Bool,
+    trailHits: Int = 0,
+    trailMaxHits: Int = 0,
     onMinus: @escaping () -> Void,
     onPlus: @escaping () -> Void
 ) -> some View {
-    TempRowView(tempC: tempC, unitLabel: unitLabel, valueText: valueText, isCurrentTemp: isCurrentTemp, onMinus: onMinus, onPlus: onPlus)
+    TempRowView(
+        tempC: tempC,
+        unitLabel: unitLabel,
+        valueText: valueText,
+        isCurrentTemp: isCurrentTemp,
+        trailHits: trailHits,
+        trailMaxHits: trailMaxHits,
+        onMinus: onMinus,
+        onPlus: onPlus
+    )
 }
 
 private struct TempRowView: View {
@@ -530,28 +618,44 @@ private struct TempRowView: View {
     let unitLabel: String
     let valueText: String
     let isCurrentTemp: Bool
+    let trailHits: Int
+    let trailMaxHits: Int
     let onMinus: () -> Void
     let onPlus: () -> Void
 
     var body: some View {
+        let showHit = store.showMapTrail && trailHits > 0
+        let intensity = showHit ? JukenTheme.trailIntensity(hits: trailHits, maxHits: trailMaxHits) : 0.0
+
         HStack {
             Text("\(tempC) \(unitLabel)")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundColor(isCurrentTemp ? JukenTheme.green : JukenTheme.textSecondary)
+                .font(.system(size: 12, weight: showHit ? .heavy : .bold, design: .monospaced))
+                .foregroundColor(isCurrentTemp ? JukenTheme.green : (showHit ? .white : JukenTheme.textSecondary))
+                .shadow(color: showHit ? .black.opacity(0.6) : .clear, radius: 0.6, x: 0, y: 0.7)
                 .frame(width: 84, alignment: .leading)
             if isCurrentTemp {
                 Text("LIVE")
                     .font(.system(size: 9, weight: .heavy, design: .monospaced))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(JukenTheme.green.opacity(0.2))
+                    .background(JukenTheme.bg.opacity(0.75))
                     .foregroundColor(JukenTheme.green)
+                    .overlay(Capsule().stroke(JukenTheme.green.opacity(0.8), lineWidth: 0.8))
+                    .clipShape(Capsule())
+            } else if showHit {
+                Text("\(trailHits)×")
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.38))
+                    .foregroundColor(.white)
                     .clipShape(Capsule())
             }
             Spacer()
             Text(valueText)
                 .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                .foregroundColor(JukenTheme.textPrimary)
+                .foregroundColor(showHit ? .white : JukenTheme.textPrimary)
+                .shadow(color: showHit ? .black.opacity(0.65) : .clear, radius: 0.6, x: 0, y: 0.7)
             if store.isEditingAllowed {
                 Button("−", action: onMinus)
                     .buttonStyle(StepPillStyle(color: JukenTheme.cyan))
@@ -559,7 +663,16 @@ private struct TempRowView: View {
                     .buttonStyle(StepPillStyle(color: JukenTheme.green))
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, showHit || isCurrentTemp ? 8 : 2)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(showHit ? JukenTheme.trailFillColor(intensity: intensity) : (isCurrentTemp ? JukenTheme.green.opacity(0.10) : Color.clear))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .stroke(isCurrentTemp ? JukenTheme.green.opacity(0.85) : (showHit ? JukenTheme.trailBorderColor(intensity: intensity) : Color.clear), lineWidth: isCurrentTemp ? 1.4 : 0.9)
+        )
     }
 }
 

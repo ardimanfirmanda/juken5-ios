@@ -146,6 +146,21 @@ final class JukenStore: ObservableObject {
     // Telemetri Live Murni (0 saat belum tersambung ke ESP32/ECU)
     @Published var live: LiveTelemetry = LiveTelemetry()
 
+    // Histori Jejak Pergerakan RPM / TPS / EOT lintas semua menu tabel
+    @Published var showMapTrail: Bool = true
+    @Published var trailCellHits: [Int] = [Int](repeating: 0, count: JukenAxes.cellCount)
+    @Published var trailCellAfrSum: [Double] = [Double](repeating: 0.0, count: JukenAxes.cellCount)
+    @Published var trailCellAfrCount: [Int] = [Int](repeating: 0, count: JukenAxes.cellCount)
+    @Published var trailMaxCellHits: Int = 0
+    @Published var trailVisitedCellsCount: Int = 0
+    @Published var trailTotalSamples: Int = 0
+    @Published var trailRowVisited: [Bool] = [Bool](repeating: false, count: JukenAxes.rows)
+    @Published var trailColVisited: [Bool] = [Bool](repeating: false, count: JukenAxes.cols)
+    @Published var trailTempHits: [Int] = [Int](repeating: 0, count: JukenAxes.temp.count)
+    @Published var trailMaxTempHits: Int = 0
+    @Published var trailRpmColHits: [Int] = [Int](repeating: 0, count: JukenAxes.cols)
+    @Published var trailMaxRpmColHits: Int = 0
+
     // Perekam Data Logger (iPhone & MicroSD ESP32)
     @Published var isRecording: Bool = false
     @Published var recTitle: String = ""
@@ -810,7 +825,96 @@ final class JukenStore: ObservableObject {
             packetCounter = 0
             lastHzCheck = now
         }
+        recordLiveTrailSample()
         captureLogSampleIfActive()
+    }
+
+    private func recordLiveTrailSample() {
+        guard live.rpm >= 300 else { return }
+        let r = live.activeTpsRow
+        let c = live.activeRpmCol
+        let idx = r * JukenAxes.cols + c
+        guard idx >= 0 && idx < trailCellHits.count else { return }
+
+        let prev = trailCellHits[idx]
+        let next = prev + 1
+        trailCellHits[idx] = next
+        if prev == 0 {
+            trailVisitedCellsCount += 1
+        }
+        if next > trailMaxCellHits {
+            trailMaxCellHits = next
+        }
+        trailTotalSamples += 1
+        trailRowVisited[r] = true
+        trailColVisited[c] = true
+
+        if live.afr >= 8.0 && live.afr <= 22.0 {
+            trailCellAfrSum[idx] += live.afr
+            trailCellAfrCount[idx] += 1
+        }
+
+        let rpmNext = trailRpmColHits[c] + 1
+        trailRpmColHits[c] = rpmNext
+        if rpmNext > trailMaxRpmColHits {
+            trailMaxRpmColHits = rpmNext
+        }
+
+        if live.eot > 0.0 && live.eot <= 160.0 {
+            let tIdx = JukenAxes.nearestTempIdx(live.eot)
+            if tIdx >= 0 && tIdx < trailTempHits.count {
+                let tNext = trailTempHits[tIdx] + 1
+                trailTempHits[tIdx] = tNext
+                if tNext > trailMaxTempHits {
+                    trailMaxTempHits = tNext
+                }
+            }
+        }
+    }
+
+    func resetTrailHistory() {
+        trailCellHits = [Int](repeating: 0, count: JukenAxes.cellCount)
+        trailCellAfrSum = [Double](repeating: 0.0, count: JukenAxes.cellCount)
+        trailCellAfrCount = [Int](repeating: 0, count: JukenAxes.cellCount)
+        trailMaxCellHits = 0
+        trailVisitedCellsCount = 0
+        trailTotalSamples = 0
+        trailRowVisited = [Bool](repeating: false, count: JukenAxes.rows)
+        trailColVisited = [Bool](repeating: false, count: JukenAxes.cols)
+        trailTempHits = [Int](repeating: 0, count: JukenAxes.temp.count)
+        trailMaxTempHits = 0
+        trailRpmColHits = [Int](repeating: 0, count: JukenAxes.cols)
+        trailMaxRpmColHits = 0
+        showToast("Jejak histori pergerakan direset")
+    }
+
+    func trailHits(row: Int, col: Int) -> Int {
+        let idx = max(0, min(JukenAxes.rows - 1, row)) * JukenAxes.cols + max(0, min(JukenAxes.cols - 1, col))
+        return trailCellHits[idx]
+    }
+
+    func trailAverageAfr(row: Int, col: Int) -> Double? {
+        let idx = max(0, min(JukenAxes.rows - 1, row)) * JukenAxes.cols + max(0, min(JukenAxes.cols - 1, col))
+        let cnt = trailCellAfrCount[idx]
+        guard cnt > 0 else { return nil }
+        return trailCellAfrSum[idx] / Double(cnt)
+    }
+
+    func dwellBucketHits(centerCol: Int) -> Int {
+        let lo = max(0, centerCol - 1)
+        let hi = min(JukenAxes.cols - 1, centerCol + 2)
+        var sum = 0
+        for k in lo...hi { sum += trailRpmColHits[k] }
+        return sum
+    }
+
+    var dwellMaxBucketHits: Int {
+        var best = 0
+        for c in stride(from: 0, to: 41, by: 4) {
+            let h = dwellBucketHits(centerCol: c)
+            if h > best { best = h }
+        }
+        return best
     }
 
     private func parseDiagnosticA602(_ s: [String]) {

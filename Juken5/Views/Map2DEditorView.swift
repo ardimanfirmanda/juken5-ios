@@ -43,6 +43,9 @@ struct Map2DEditorView: View {
             if liveFollow {
                 liveTelemetryBanner
             }
+            if store.showMapTrail && store.trailVisitedCellsCount > 0 {
+                trailLegendBar
+            }
             if showChart {
                 rpmCurveChart
             }
@@ -106,21 +109,32 @@ struct Map2DEditorView: View {
                     Text("FILE").tag(MapSource.fileData)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 120)
+                .frame(width: 106)
 
-                chipToggle("LIVE", active: liveFollow, color: JukenTheme.green) {
-                    liveFollow.toggle()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        chipToggle("LIVE", active: liveFollow, color: JukenTheme.green) {
+                            liveFollow.toggle()
+                        }
+                        chipToggle("JEJAK", active: store.showMapTrail, color: JukenTheme.red) {
+                            store.showMapTrail.toggle()
+                        }
+                        if store.trailVisitedCellsCount > 0 {
+                            chipToggle("RESET", active: false, color: JukenTheme.red) {
+                                store.resetTrailHistory()
+                            }
+                        }
+                        chipToggle("KURVA", active: showChart, color: JukenTheme.cyan) {
+                            showChart.toggle()
+                        }
+                        chipToggle("SELISIH", active: store.compareWithEcu, color: JukenTheme.purple) {
+                            store.compareWithEcu.toggle()
+                        }
+                        chipToggle(showFull16k ? "16K" : "11K", active: showFull16k, color: JukenTheme.amber) {
+                            showFull16k.toggle()
+                        }
+                    }
                 }
-                chipToggle("KURVA", active: showChart, color: JukenTheme.cyan) {
-                    showChart.toggle()
-                }
-                chipToggle("SELISIH", active: store.compareWithEcu, color: JukenTheme.purple) {
-                    store.compareWithEcu.toggle()
-                }
-                chipToggle(showFull16k ? "16K" : "11K", active: showFull16k, color: JukenTheme.amber) {
-                    showFull16k.toggle()
-                }
-                Spacer(minLength: 0)
             }
         }
     }
@@ -146,9 +160,9 @@ struct Map2DEditorView: View {
             Text("TPS \(store.live.tps)%")
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .foregroundColor(JukenTheme.cyan)
-            Text(String(format: "AFR %.1f", store.live.afr))
+            Text(store.live.afr > 0 ? String(format: "AFR %.1f", store.live.afr) : "AFR --")
                 .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                .foregroundColor(JukenTheme.afrColor(store.live.afr))
+                .foregroundColor(store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
             Spacer()
             Text(String(format: "PW %.2fms", store.live.injPulseMs))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -158,6 +172,57 @@ struct Map2DEditorView: View {
         .padding(.vertical, 6)
         .background(JukenTheme.surface)
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.green.opacity(0.45), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var trailLegendBar: some View {
+        HStack(spacing: 8) {
+            Text("JEJAK")
+                .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                .foregroundColor(JukenTheme.red)
+
+            Text("Jarang")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundColor(JukenTheme.textSecondary)
+
+            LinearGradient(
+                colors: [
+                    JukenTheme.trailFillColor(intensity: 0.05),
+                    JukenTheme.trailFillColor(intensity: 0.50),
+                    JukenTheme.trailFillColor(intensity: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 58, height: 8)
+            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.6))
+            .clipShape(Capsule())
+
+            Text("Sering")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundColor(JukenTheme.textSecondary)
+
+            Spacer(minLength: 4)
+
+            Text("\(store.trailVisitedCellsCount) sel · max \(store.trailMaxCellHits)×")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundColor(JukenTheme.textPrimary)
+
+            Button("Reset") {
+                store.resetTrailHistory()
+            }
+            .font(.system(size: 9, weight: .heavy, design: .monospaced))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(JukenTheme.red.opacity(0.20))
+            .foregroundColor(JukenTheme.red)
+            .overlay(Capsule().stroke(JukenTheme.red.opacity(0.55), lineWidth: 0.8))
+            .clipShape(Capsule())
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(JukenTheme.surface)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.red.opacity(0.35), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
@@ -203,7 +268,7 @@ struct Map2DEditorView: View {
         }
     }
 
-    // MARK: - Tabel Heatmap 2D Berbasis Canvas (120 FPS Mulus)
+    // MARK: - Tabel Heatmap 2D Berbasis Canvas (120 FPS + Jejak Merah Gradasi)
 
     private var mapCanvasGrid: some View {
         let cols = visibleCols
@@ -212,6 +277,14 @@ struct Map2DEditorView: View {
         let map = store.currentMap
         let ecuRef = store.ecuMap
         let showDelta = store.compareWithEcu && store.activeSource == .fileData
+        let showTrail = store.showMapTrail
+        let hasAnyTrail = showTrail && store.trailVisitedCellsCount > 0
+        let trailHits = store.trailCellHits
+        let trailMax = store.trailMaxCellHits
+        let rowVisited = store.trailRowVisited
+        let colVisited = store.trailColVisited
+        let engineRunning = store.isConnected && store.live.rpm >= 300
+        let showLiveCursor = engineRunning || liveFollow
         let liveR = store.live.activeTpsRow
         let liveC = store.live.activeRpmCol
         let selRows = normRowRange
@@ -219,7 +292,7 @@ struct Map2DEditorView: View {
 
         return ScrollView([.horizontal, .vertical]) {
             Canvas { ctx, _ in
-                // 1. Pojok kiri atas "TPS\RPM"
+                // 1. Pojok kiri atas "TPS"
                 let cornerRect = CGRect(x: 0, y: 0, width: tpsHeaderW, height: rpmHeaderH)
                 ctx.fill(Path(cornerRect), with: .color(JukenTheme.surfaceElevated))
                 ctx.draw(
@@ -231,12 +304,17 @@ struct Map2DEditorView: View {
                 for c in 0..<cols {
                     let x = tpsHeaderW + CGFloat(c) * cellW
                     let rRect = CGRect(x: x, y: 0, width: cellW - 1, height: rpmHeaderH - 1)
-                    let isLiveCol = liveFollow && c == liveC
+                    let isLiveCol = showLiveCursor && engineRunning && c == liveC
+                    let isVisitedCol = hasAnyTrail && colVisited[c]
                     ctx.fill(Path(rRect), with: .color(isLiveCol ? JukenTheme.green.opacity(0.30) : JukenTheme.surfaceElevated))
+                    if isVisitedCol && !isLiveCol {
+                        let bar = CGRect(x: x, y: rpmHeaderH - 3.5, width: cellW - 1, height: 2.5)
+                        ctx.fill(Path(bar), with: .color(JukenTheme.red.opacity(0.85)))
+                    }
                     ctx.draw(
                         Text("\(JukenAxes.rpm[c])")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundColor(isLiveCol ? JukenTheme.green : JukenTheme.textSecondary),
+                            .foregroundColor(isLiveCol ? JukenTheme.green : (isVisitedCol ? .white : JukenTheme.textSecondary)),
                         at: CGPoint(x: rRect.midX, y: rRect.midY)
                     )
                 }
@@ -245,19 +323,27 @@ struct Map2DEditorView: View {
                 for r in 0..<JukenAxes.rows {
                     let y = rpmHeaderH + CGFloat(r) * cellH
                     let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
-                    let isLiveRow = liveFollow && r == liveR
+                    let isLiveRow = showLiveCursor && engineRunning && r == liveR
+                    let isVisitedRow = hasAnyTrail && rowVisited[r]
                     ctx.fill(Path(hRect), with: .color(isLiveRow ? JukenTheme.green.opacity(0.30) : JukenTheme.surfaceElevated))
+                    if isVisitedRow && !isLiveRow {
+                        let bar = CGRect(x: tpsHeaderW - 3.5, y: y, width: 2.5, height: cellH - 1)
+                        ctx.fill(Path(bar), with: .color(JukenTheme.red.opacity(0.85)))
+                    }
                     ctx.draw(
                         Text("\(JukenAxes.tps[r])%")
                             .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                            .foregroundColor(isLiveRow ? JukenTheme.green : JukenTheme.amber),
+                            .foregroundColor(isLiveRow ? JukenTheme.green : (isVisitedRow ? .white : JukenTheme.amber)),
                         at: CGPoint(x: hRect.midX, y: hRect.midY)
                     )
 
+                    let rowBase = r * JukenAxes.cols
                     for c in 0..<cols {
                         let x = tpsHeaderW + CGFloat(c) * cellW
                         let cRect = CGRect(x: x, y: y, width: cellW - 1, height: cellH - 1)
                         let val = map.cellValue(kind: selectedKind, row: r, col: c)
+                        let hits = showTrail ? trailHits[rowBase + c] : 0
+                        let intensity = hits > 0 ? JukenTheme.trailIntensity(hits: hits, maxHits: trailMax) : 0.0
 
                         if showDelta {
                             let refVal = ecuRef.cellValue(kind: selectedKind, row: r, col: c)
@@ -266,19 +352,58 @@ struct Map2DEditorView: View {
                                 ? JukenTheme.surface
                                 : (diff > 0 ? JukenTheme.green.opacity(0.35) : JukenTheme.red.opacity(0.35))
                             ctx.fill(Path(cRect), with: .color(bg))
+                            if hits > 0 {
+                                ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity).opacity(0.32)))
+                                ctx.stroke(Path(cRect.insetBy(dx: 0.9, dy: 0.9)), with: .color(JukenTheme.trailBorderColor(intensity: intensity)), lineWidth: 1.6)
+                            }
                             let txt = abs(diff) < 0.005 ? "0" : (diff > 0 ? "+\(selectedKind.format(diff))" : selectedKind.format(diff))
+                            if hits > 0 {
+                                ctx.draw(
+                                    Text(txt)
+                                        .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                                        .foregroundColor(Color.black.opacity(0.65)),
+                                    at: CGPoint(x: cRect.midX, y: cRect.midY + 0.8)
+                                )
+                            }
                             ctx.draw(
                                 Text(txt)
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(abs(diff) < 0.005 ? JukenTheme.textMuted : .white),
+                                    .font(.system(size: hits > 0 ? 10.5 : 10, weight: hits > 0 ? .heavy : .bold, design: .monospaced))
+                                    .foregroundColor((abs(diff) < 0.005 && hits == 0) ? JukenTheme.textMuted : .white),
+                                at: CGPoint(x: cRect.midX, y: cRect.midY)
+                            )
+                        } else if hits > 0 {
+                            // Sel yang pernah dilewati: gradasi merah berkontras tinggi + bayangan halus agar angka tetap sangat jelas
+                            ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity)))
+                            ctx.stroke(
+                                Path(cRect.insetBy(dx: 0.5, dy: 0.5)),
+                                with: .color(JukenTheme.trailBorderColor(intensity: intensity)),
+                                lineWidth: 0.9
+                            )
+                            let label = selectedKind.format(val)
+                            ctx.draw(
+                                Text(label)
+                                    .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(Color.black.opacity(0.65)),
+                                at: CGPoint(x: cRect.midX, y: cRect.midY + 0.8)
+                            )
+                            ctx.draw(
+                                Text(label)
+                                    .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(.white),
                                 at: CGPoint(x: cRect.midX, y: cRect.midY)
                             )
                         } else {
-                            ctx.fill(Path(cRect), with: .color(JukenTheme.heatmapColor(kind: selectedKind, value: val)))
+                            // Saat ada jejak merah aktif, redam sedikit heatmap sel belum dilewati agar jejak merah tidak tertukar warna coklat/oranye
+                            if hasAnyTrail {
+                                ctx.fill(Path(cRect), with: .color(JukenTheme.surface))
+                                ctx.fill(Path(cRect), with: .color(JukenTheme.heatmapColor(kind: selectedKind, value: val).opacity(0.32)))
+                            } else {
+                                ctx.fill(Path(cRect), with: .color(JukenTheme.heatmapColor(kind: selectedKind, value: val)))
+                            }
                             ctx.draw(
                                 Text(selectedKind.format(val))
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(.white),
+                                    .foregroundColor(JukenTheme.textPrimary),
                                 at: CGPoint(x: cRect.midX, y: cRect.midY)
                             )
                         }
@@ -296,13 +421,13 @@ struct Map2DEditorView: View {
                     ctx.stroke(Path(selRect), with: .color(JukenTheme.amber), lineWidth: 2.2)
                 }
 
-                // 5. Crosshair Sel Aktif Mesin (Live)
-                if liveFollow && liveC < cols {
+                // 5. Crosshair Sel Aktif Mesin (Live) — kontras putih + hijau agar jelas di atas jejak merah
+                if showLiveCursor && engineRunning && liveC < cols {
                     let lx = tpsHeaderW + CGFloat(liveC) * cellW
                     let ly = rpmHeaderH + CGFloat(liveR) * cellH
                     let lRect = CGRect(x: lx - 1, y: ly - 1, width: cellW + 1, height: cellH + 1)
                     ctx.stroke(Path(lRect), with: .color(Color.white), lineWidth: 2.5)
-                    ctx.stroke(Path(lRect.insetBy(dx: -2, dy: -2)), with: .color(JukenTheme.green), lineWidth: 1.5)
+                    ctx.stroke(Path(lRect.insetBy(dx: -2, dy: -2)), with: .color(JukenTheme.green), lineWidth: 1.8)
                 }
             }
             .frame(width: totalW, height: totalH)
@@ -336,6 +461,18 @@ struct Map2DEditorView: View {
         let curVal = store.currentMap.cellValue(kind: selectedKind, row: r, col: c)
         let duty = store.currentMap.dutyCyclePct(row: r, col: c)
         let multiCount = normRowRange.count * normColRange.count
+        let selectedCellHits = store.trailHits(row: r, col: c)
+        let selectedCellAfr = store.trailAverageAfr(row: r, col: c)
+        let blockHits: Int = {
+            guard multiCount > 1 else { return selectedCellHits }
+            var total = 0
+            for rr in normRowRange {
+                for cc in normColRange {
+                    total += store.trailHits(row: rr, col: cc)
+                }
+            }
+            return total
+        }()
 
         return JukenCard(padding: 10) {
             VStack(spacing: 8) {
@@ -354,6 +491,22 @@ struct Map2DEditorView: View {
                         Text("Nilai: \(selectedKind.format(curVal)) \(selectedKind.unit) · Duty Inj: \(String(format: "%.0f%%", duty))")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundColor(JukenTheme.textSecondary)
+
+                        if multiCount == 1 && selectedCellHits > 0 {
+                            if let avgAfr = selectedCellAfr {
+                                Text(String(format: "Jejak: %d× dilewati · AFR rata-rata %.1f", selectedCellHits, avgAfr))
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundColor(JukenTheme.red)
+                            } else {
+                                Text("Jejak: \(selectedCellHits)× dilewati")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundColor(JukenTheme.red)
+                            }
+                        } else if multiCount > 1 && blockHits > 0 {
+                            Text("Jejak blok: \(blockHits)× dilewati")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(JukenTheme.red)
+                        }
                     }
                     Spacer()
 

@@ -78,7 +78,7 @@ struct HomeMenuView: View {
                     Text("5++")
                         .font(.system(size: 18, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.0")
+                    Text("v3.1")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)

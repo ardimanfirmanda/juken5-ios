@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 enum JukenTheme {
@@ -59,6 +60,31 @@ enum JukenTheme {
         if afr <= 13.4 { return "POWER" }
         if afr <= 14.9 { return "STOICH" }
         return "LEAN"
+    }
+
+    /// Normalisasi logaritmik agar sel yang baru dilewati 1–3 kali tetap tampak jelas
+    /// meskipun sel langsam memiliki ratusan hitungan.
+    static func trailIntensity(hits: Int, maxHits: Int) -> Double {
+        guard hits > 0 else { return 0.0 }
+        let denom = log1p(Double(max(12, maxHits)))
+        guard denom > 0 else { return 1.0 }
+        return max(0.05, min(1.0, log1p(Double(hits)) / denom))
+    }
+
+    /// Gradasi merah berkontras tinggi (rasio kontras >= 5.1:1 terhadap teks putih)
+    /// dari merah marun gelap (jarang dilewati) hingga merah pekat (sering dilewati).
+    static func trailFillColor(intensity rawT: Double) -> Color {
+        let t = max(0.0, min(1.0, rawT))
+        let r = 0.42 + 0.44 * t
+        let g = 0.11 - 0.05 * t
+        let b = 0.14 - 0.05 * t
+        return Color(red: r, green: g, blue: b)
+    }
+
+    static func trailBorderColor(intensity rawT: Double) -> Color {
+        let t = max(0.0, min(1.0, rawT))
+        return Color(red: 1.0, green: 0.30 - 0.10 * t, blue: 0.32 - 0.10 * t)
+            .opacity(0.45 + 0.45 * t)
     }
 
     private static func rampColor(_ t: Double) -> Color {

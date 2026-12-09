@@ -1,4 +1,4 @@
-# Juken 5++ Pro untuk iPhone (SwiftUI Native v3.0)
+# Juken 5++ Pro untuk iPhone (SwiftUI Native v3.1)
 
 Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca data ECU BRT Juken 5 / 5+ secara real-time melalui modul ESP32 v3 (`esp32_juken5_st7789_sd_v3`).
 
@@ -9,7 +9,7 @@ Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca 
 
 ## Fitur Utama
 - **GET MAP (100% Read-Only Aman):** Membaca penuh blok `#B1#` (1.022 byte) dan `#B2#` (10.258 byte: 5 tabel 21×61) beserta verifikasi CRC32 STM32.
-- **Live Meter & Mapping Live:** Tachometer radial, spektrum AFR, TPS, 6 kartu sensor, dan crosshair sel tabel 2D yang mengikuti putaran mesin asli.
+- **Live Meter & Mapping Live:** Tachometer radial, spektrum AFR, TPS, 6 kartu sensor, crosshair sel tabel 2D yang mengikuti putaran mesin asli, serta **jejak histori gradasi merah berkontras tinggi** lintas seluruh tabel 2D dan kurva 1D lengkap dengan tombol toggle `JEJAK`, `RESET`, hitungan kunjungan, dan rata-rata AFR per sel.
 - **Data Logger & MicroSD ESP32:** Rekam langsung di iPhone atau unduh rekaman CSV dari kartu MicroSD ESP32 lengkap dengan grafik dan AFR History Heatmap.
 - **File Data Manager & Ekspor CSV Excel:** Kelola file `.j5map`, bandingkan map ECU vs File Data, dan ekspor ke Excel CSV.
 
