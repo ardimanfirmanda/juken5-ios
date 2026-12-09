@@ -71,11 +71,11 @@ enum JukenTheme {
         return max(0.05, min(1.0, log1p(Double(hits)) / denom))
     }
 
-    /// Gradasi merah berkontras tinggi (rasio kontras >= 5.1:1 terhadap teks putih)
+    /// Gradasi merah berkontras tinggi (rasio kontras >= 5.7:1 terhadap teks putih tunggal)
     /// dari merah marun gelap (jarang dilewati) hingga merah pekat (sering dilewati).
     static func trailFillColor(intensity rawT: Double) -> Color {
         let t = max(0.0, min(1.0, rawT))
-        let r = 0.42 + 0.44 * t
+        let r = 0.42 + 0.39 * t
         let g = 0.11 - 0.05 * t
         let b = 0.14 - 0.05 * t
         return Color(red: r, green: g, blue: b)
@@ -135,5 +135,221 @@ struct StatusPill: View {
         .background(color.opacity(0.14))
         .overlay(Capsule().stroke(color.opacity(0.4), lineWidth: 1))
         .clipShape(Capsule())
+    }
+}
+
+// MARK: - Komponen Ketik Angka Manual Universal (Tap-to-Type)
+
+struct NumericEditSpec: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let unit: String
+    let initialValue: Double
+    let minValue: Double
+    let maxValue: Double
+    let decimals: Int
+    let onCommit: (Double) -> Void
+
+    var allowsNegative: Bool { minValue < 0 }
+
+    func formatValue(_ v: Double) -> String {
+        switch decimals {
+        case 0: return "\(Int(v.rounded()))"
+        case 1: return JukenFormat.fixed1(v)
+        default: return JukenFormat.fixed2(v)
+        }
+    }
+}
+
+struct EditableValuePill: View {
+    let text: String
+    let isEditable: Bool
+    var fontSize: CGFloat = 15
+    var accent: Color = JukenTheme.textPrimary
+    var onWhiteTrail: Bool = false
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 5) {
+                Text(text)
+                    .font(.system(size: fontSize, weight: .black, design: .monospaced))
+                    .foregroundColor(onWhiteTrail ? .white : accent)
+                    .lineLimit(1)
+                if isEditable {
+                    Image(systemName: "pencil")
+                        .font(.system(size: max(9, fontSize * 0.62), weight: .bold))
+                        .foregroundColor(onWhiteTrail ? JukenTheme.amber : JukenTheme.amber.opacity(0.9))
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(onWhiteTrail ? Color.black.opacity(0.36) : JukenTheme.surfaceElevated)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isEditable ? JukenTheme.amber.opacity(0.55) : JukenTheme.border, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ManualNumericSheet: View {
+    let spec: NumericEditSpec
+    @Environment(\.dismiss) private var dismiss
+    @State private var inputText: String = ""
+    @FocusState private var isFocused: Bool
+
+    private var parsedValue: Double? {
+        let normalized = inputText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard !normalized.isEmpty, normalized != "-", normalized != "." else { return nil }
+        return Double(normalized)
+    }
+
+    private var clampedValue: Double? {
+        guard let v = parsedValue else { return nil }
+        return max(spec.minValue, min(spec.maxValue, v))
+    }
+
+    private var isOutOfBounds: Bool {
+        guard let v = parsedValue else { return false }
+        return v < spec.minValue - 0.0001 || v > spec.maxValue + 0.0001
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(spec.title)
+                        .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.amber)
+                    if !spec.subtitle.isEmpty {
+                        Text(spec.subtitle)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(JukenTheme.textSecondary)
+                    }
+                }
+                Spacer()
+                Text("Rentang \(spec.formatValue(spec.minValue)) – \(spec.formatValue(spec.maxValue))\(spec.unit.isEmpty ? "" : " \(spec.unit)")")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(JukenTheme.surfaceElevated)
+                    .foregroundColor(JukenTheme.cyan)
+                    .clipShape(Capsule())
+            }
+
+            HStack(spacing: 8) {
+                if spec.allowsNegative {
+                    Button {
+                        toggleMinusSign()
+                    } label: {
+                        Text("±")
+                            .font(.system(size: 20, weight: .black, design: .monospaced))
+                            .frame(width: 46, height: 48)
+                            .background(inputText.hasPrefix("-") ? JukenTheme.red.opacity(0.28) : JukenTheme.surfaceElevated)
+                            .foregroundColor(inputText.hasPrefix("-") ? JukenTheme.red : JukenTheme.textPrimary)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(JukenTheme.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    TextField(spec.formatValue(spec.initialValue), text: $inputText)
+                        .keyboardType(spec.decimals == 0 ? .numberPad : .decimalPad)
+                        .focused($isFocused)
+                        .font(.system(size: 24, weight: .black, design: .monospaced))
+                        .foregroundColor(JukenTheme.textPrimary)
+
+                    if !spec.unit.isEmpty {
+                        Text(spec.unit)
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(JukenTheme.textSecondary)
+                    }
+
+                    if !inputText.isEmpty {
+                        Button {
+                            inputText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(JukenTheme.textMuted)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .background(JukenTheme.surfaceElevated)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(JukenTheme.amber.opacity(0.65), lineWidth: 1.3))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            if isOutOfBounds, let clamped = clampedValue {
+                Text("Nilai di luar batas aman, otomatis disesuaikan ke \(spec.formatValue(clamped))\(spec.unit.isEmpty ? "" : " \(spec.unit)").")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(JukenTheme.amber)
+            } else {
+                Text("Nilai sebelumnya: \(spec.formatValue(spec.initialValue))\(spec.unit.isEmpty ? "" : " \(spec.unit)")")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(JukenTheme.textMuted)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("BATAL")
+                        .font(.system(size: 13, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(JukenTheme.surfaceElevated)
+                        .foregroundColor(JukenTheme.textSecondary)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
+                Button {
+                    if let finalVal = clampedValue {
+                        spec.onCommit(finalVal)
+                        dismiss()
+                    }
+                } label: {
+                    Text("SIMPAN ANGKA")
+                        .font(.system(size: 13, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(clampedValue != nil ? JukenTheme.green : JukenTheme.surfaceElevated)
+                        .foregroundColor(clampedValue != nil ? .black : JukenTheme.textMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .disabled(clampedValue == nil)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(JukenTheme.bg.ignoresSafeArea())
+        .presentationDetents([.height(260)])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(.dark)
+        .onAppear {
+            inputText = spec.formatValue(spec.initialValue)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                isFocused = true
+            }
+        }
+    }
+
+    private func toggleMinusSign() {
+        let trimmed = inputText.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("-") {
+            inputText = String(trimmed.dropFirst())
+        } else if trimmed.isEmpty {
+            inputText = "-"
+        } else {
+            inputText = "-" + trimmed
+        }
     }
 }

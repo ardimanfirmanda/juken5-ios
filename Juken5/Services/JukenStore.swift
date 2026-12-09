@@ -147,19 +147,21 @@ final class JukenStore: ObservableObject {
     @Published var live: LiveTelemetry = LiveTelemetry()
 
     // Histori Jejak Pergerakan RPM / TPS / EOT lintas semua menu tabel
+    // Array besar disimpan non-@Published agar bebas Copy-on-Write & bebas badai notifikasi 15 Hz
     @Published var showMapTrail: Bool = true
-    @Published var trailCellHits: [Int] = [Int](repeating: 0, count: JukenAxes.cellCount)
-    @Published var trailCellAfrSum: [Double] = [Double](repeating: 0.0, count: JukenAxes.cellCount)
-    @Published var trailCellAfrCount: [Int] = [Int](repeating: 0, count: JukenAxes.cellCount)
-    @Published var trailMaxCellHits: Int = 0
-    @Published var trailVisitedCellsCount: Int = 0
-    @Published var trailTotalSamples: Int = 0
-    @Published var trailRowVisited: [Bool] = [Bool](repeating: false, count: JukenAxes.rows)
-    @Published var trailColVisited: [Bool] = [Bool](repeating: false, count: JukenAxes.cols)
-    @Published var trailTempHits: [Int] = [Int](repeating: 0, count: JukenAxes.temp.count)
-    @Published var trailMaxTempHits: Int = 0
-    @Published var trailRpmColHits: [Int] = [Int](repeating: 0, count: JukenAxes.cols)
-    @Published var trailMaxRpmColHits: Int = 0
+    @Published private(set) var trailRevision: Int = 0
+    private(set) var trailCellHits: [Int] = [Int](repeating: 0, count: JukenAxes.cellCount)
+    private(set) var trailCellAfrSum: [Double] = [Double](repeating: 0.0, count: JukenAxes.cellCount)
+    private(set) var trailCellAfrCount: [Int] = [Int](repeating: 0, count: JukenAxes.cellCount)
+    private(set) var trailMaxCellHits: Int = 0
+    private(set) var trailVisitedCellsCount: Int = 0
+    private(set) var trailTotalSamples: Int = 0
+    private(set) var trailRowVisited: [Bool] = [Bool](repeating: false, count: JukenAxes.rows)
+    private(set) var trailColVisited: [Bool] = [Bool](repeating: false, count: JukenAxes.cols)
+    private(set) var trailTempHits: [Int] = [Int](repeating: 0, count: JukenAxes.temp.count)
+    private(set) var trailMaxTempHits: Int = 0
+    private(set) var trailRpmColHits: [Int] = [Int](repeating: 0, count: JukenAxes.cols)
+    private(set) var trailMaxRpmColHits: Int = 0
 
     // Perekam Data Logger (iPhone & MicroSD ESP32)
     @Published var isRecording: Bool = false
@@ -181,9 +183,25 @@ final class JukenStore: ObservableObject {
         activeSource == .ecuData ? ecuMap : fileMap
     }
 
+    var currentMapStats: MapSummaryStats {
+        activeSource == .ecuData ? ecuMapStats : fileMapStats
+    }
+
     var isEditingAllowed: Bool {
         activeSource == .fileData
     }
+
+    private var ecuMapStats: MapSummaryStats = MapSummaryStats()
+    private var fileMapStats: MapSummaryStats = MapSummaryStats()
+    private var crcDebounceTask: Task<Void, Never>? = nil
+    private var fileMapCrcDirty: Bool = false
+    private var lastA603TraceTime: TimeInterval = 0
+
+    private static let traceTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss.SSS"
+        return df
+    }()
 
     private let wifi = WiFiWebSocketTransport()
     private let ble = BLETransport()
@@ -208,6 +226,8 @@ final class JukenStore: ObservableObject {
     init() {
         let savedModeRaw = UserDefaults.standard.string(forKey: "juken5_conn_mode_v3") ?? ConnectionMode.both.rawValue
         self.connectionMode = ConnectionMode(rawValue: savedModeRaw) ?? .both
+        self.ecuMapStats = MapSummaryStats.compute(from: ecuMap)
+        self.fileMapStats = MapSummaryStats.compute(from: fileMap)
 
         setupWiFiCallbacks()
         setupBLECallbacks()
@@ -240,6 +260,25 @@ final class JukenStore: ObservableObject {
             return
         }
         mutate(&fileMap)
+        fileMapStats = MapSummaryStats.compute(from: fileMap)
+        scheduleFileMapCrcRefresh()
+    }
+
+    private func scheduleFileMapCrcRefresh() {
+        fileMapCrcDirty = true
+        crcDebounceTask?.cancel()
+        crcDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled, let self, self.fileMapCrcDirty else { return }
+            self.flushPendingFileMapCrc()
+        }
+    }
+
+    private func flushPendingFileMapCrc() {
+        guard fileMapCrcDirty else { return }
+        crcDebounceTask?.cancel()
+        crcDebounceTask = nil
+        fileMapCrcDirty = false
         JukenBinaryCodec.refreshCRCs(&fileMap)
     }
 
@@ -248,18 +287,24 @@ final class JukenStore: ObservableObject {
         copy.name = "\(ecuMap.ecuModelName) (Salinan ECU)"
         copy.updatedAt = Date()
         fileMap = copy
+        fileMapCrcDirty = false
+        fileMapStats = ecuMapStats
         activeSource = .fileData
         showToast("Data ECU disalin ke FILE DATA — siap diedit & dibandingkan")
     }
 
     func loadPresetOriginal() {
         fileMap = JukenPresets.vario125KzrOriginal()
+        fileMapCrcDirty = false
+        fileMapStats = MapSummaryStats.compute(from: fileMap)
         activeSource = .fileData
         showToast("Preset Vario 125 KZR 59mm (Map Asli) dimuat ke FILE DATA")
     }
 
     func loadPresetRecommendedSafe() {
         fileMap = JukenPresets.vario125KzrRecommendedSafe()
+        fileMapCrcDirty = false
+        fileMapStats = MapSummaryStats.compute(from: fileMap)
         activeSource = .fileData
         showToast("Preset Vario 125 KZR 59mm (Usulan Safe) dimuat ke FILE DATA")
     }
@@ -756,11 +801,13 @@ final class JukenStore: ObservableObject {
                 guard let self else { return }
                 if tag == "B1" {
                     if JukenBinaryCodec.decodeB1(frame, into: &self.ecuMap) {
+                        self.ecuMapStats = MapSummaryStats.compute(from: self.ecuMap)
                         self.appendTrace(dir: "RX", summary: "#B1# (1022 B) · Limiter \(self.ecuMap.limiterRpm) · CRC \(JukenBinaryCodec.hexCRC(self.ecuMap.crcB1))")
                         self.resolveWaiter("B1")
                     }
                 } else if tag == "B2" {
                     if JukenBinaryCodec.decodeB2(frame, into: &self.ecuMap) {
+                        self.ecuMapStats = MapSummaryStats.compute(from: self.ecuMap)
                         self.hasLoadedEcuMap = true
                         self.appendTrace(dir: "RX", summary: "#B2# (10258 B) · 5 Tabel 21x61 · CRC \(JukenBinaryCodec.hexCRC(self.ecuMap.crcB2))")
                         self.resolveWaiter("B2")
@@ -808,33 +855,40 @@ final class JukenStore: ObservableObject {
 
     private func parseLiveA603(_ s: [String]) {
         guard s.count >= 7 else { return }
-        if let tps = Int(s[1]) { live.tps = max(0, min(100, tps)) }
-        if let vb = Double(s[2]) { live.vBat = vb }
-        if let rpm = Int(s[4]) { live.rpm = max(0, rpm) }
-        if let eotRaw = Double(s[5]) { live.eot = eotRaw / 10.0 }
-        if let afr = Double(s[6]) { live.afr = afr }
-        if s.count > 8, let iatRaw = Double(s[8]) { live.iat = iatRaw / 10.0 }
-        if s.count > 9, let ign = Double(s[9]) { live.ignTiming = ign }
-        if s.count > 10, let inj = Double(s[10]) { live.injPulseMs = inj }
+        var next = live
+        if let tps = Int(s[1]) { next.tps = max(0, min(100, tps)) }
+        if let vb = Double(s[2]) { next.vBat = vb }
+        if let rpm = Int(s[4]) { next.rpm = max(0, rpm) }
+        if let eotRaw = Double(s[5]) { next.eot = eotRaw / 10.0 }
+        if let afr = Double(s[6]) { next.afr = afr }
+        if s.count > 8, let iatRaw = Double(s[8]) { next.iat = iatRaw / 10.0 }
+        if s.count > 9, let ign = Double(s[9]) { next.ignTiming = ign }
+        if s.count > 10, let inj = Double(s[10]) { next.injPulseMs = inj }
 
         packetCounter += 1
         let now = Date()
         let dt = now.timeIntervalSince(lastHzCheck)
         if dt >= 1.0 {
-            live.packetHz = Int((Double(packetCounter) / dt).rounded())
+            next.packetHz = Int((Double(packetCounter) / dt).rounded())
             packetCounter = 0
             lastHzCheck = now
         }
-        recordLiveTrailSample()
+
+        let trailUpdated = recordLiveTrailSample(using: next)
+        if next != live {
+            live = next
+        } else if trailUpdated {
+            trailRevision &+= 1
+        }
         captureLogSampleIfActive()
     }
 
-    private func recordLiveTrailSample() {
-        guard live.rpm >= 300 else { return }
-        let r = live.activeTpsRow
-        let c = live.activeRpmCol
+    private func recordLiveTrailSample(using sample: LiveTelemetry) -> Bool {
+        guard sample.rpm >= 300 else { return false }
+        let r = sample.activeTpsRow
+        let c = sample.activeRpmCol
         let idx = r * JukenAxes.cols + c
-        guard idx >= 0 && idx < trailCellHits.count else { return }
+        guard idx >= 0 && idx < trailCellHits.count else { return false }
 
         let prev = trailCellHits[idx]
         let next = prev + 1
@@ -849,8 +903,8 @@ final class JukenStore: ObservableObject {
         trailRowVisited[r] = true
         trailColVisited[c] = true
 
-        if live.afr >= 8.0 && live.afr <= 22.0 {
-            trailCellAfrSum[idx] += live.afr
+        if sample.afr >= 8.0 && sample.afr <= 22.0 {
+            trailCellAfrSum[idx] += sample.afr
             trailCellAfrCount[idx] += 1
         }
 
@@ -860,8 +914,8 @@ final class JukenStore: ObservableObject {
             trailMaxRpmColHits = rpmNext
         }
 
-        if live.eot > 0.0 && live.eot <= 160.0 {
-            let tIdx = JukenAxes.nearestTempIdx(live.eot)
+        if sample.eot > 0.0 && sample.eot <= 160.0 {
+            let tIdx = JukenAxes.nearestTempIdx(sample.eot)
             if tIdx >= 0 && tIdx < trailTempHits.count {
                 let tNext = trailTempHits[tIdx] + 1
                 trailTempHits[tIdx] = tNext
@@ -870,21 +924,27 @@ final class JukenStore: ObservableObject {
                 }
             }
         }
+        return true
     }
 
     func resetTrailHistory() {
-        trailCellHits = [Int](repeating: 0, count: JukenAxes.cellCount)
-        trailCellAfrSum = [Double](repeating: 0.0, count: JukenAxes.cellCount)
-        trailCellAfrCount = [Int](repeating: 0, count: JukenAxes.cellCount)
+        for i in 0..<trailCellHits.count {
+            trailCellHits[i] = 0
+            trailCellAfrSum[i] = 0.0
+            trailCellAfrCount[i] = 0
+        }
+        for i in 0..<trailRowVisited.count { trailRowVisited[i] = false }
+        for i in 0..<trailColVisited.count {
+            trailColVisited[i] = false
+            trailRpmColHits[i] = 0
+        }
+        for i in 0..<trailTempHits.count { trailTempHits[i] = 0 }
         trailMaxCellHits = 0
         trailVisitedCellsCount = 0
         trailTotalSamples = 0
-        trailRowVisited = [Bool](repeating: false, count: JukenAxes.rows)
-        trailColVisited = [Bool](repeating: false, count: JukenAxes.cols)
-        trailTempHits = [Int](repeating: 0, count: JukenAxes.temp.count)
         trailMaxTempHits = 0
-        trailRpmColHits = [Int](repeating: 0, count: JukenAxes.cols)
         trailMaxRpmColHits = 0
+        trailRevision &+= 1
         showToast("Jejak histori pergerakan direset")
     }
 
@@ -928,14 +988,18 @@ final class JukenStore: ObservableObject {
             default: return .notAvailable
             }
         }
-        live.sensors["eot"] = decode2Bit(b1 >> 6)
-        live.sensors["iat"] = decode2Bit(b1 >> 4)
-        live.sensors["tps"] = decode2Bit(b1 >> 2)
-        live.sensors["map"] = decode2Bit(b1)
-        live.sensors["choke"] = decode2Bit(b2 >> 6)
-        live.sensors["coil"] = decode2Bit(b2 >> 4, actuator: true)
-        live.sensors["injector"] = decode2Bit(b2 >> 2, actuator: true)
-        live.sensors["pump"] = decode2Bit(b2, actuator: true)
+        var nextSensors = live.sensors
+        nextSensors["eot"] = decode2Bit(b1 >> 6)
+        nextSensors["iat"] = decode2Bit(b1 >> 4)
+        nextSensors["tps"] = decode2Bit(b1 >> 2)
+        nextSensors["map"] = decode2Bit(b1)
+        nextSensors["choke"] = decode2Bit(b2 >> 6)
+        nextSensors["coil"] = decode2Bit(b2 >> 4, actuator: true)
+        nextSensors["injector"] = decode2Bit(b2 >> 2, actuator: true)
+        nextSensors["pump"] = decode2Bit(b2, actuator: true)
+        if nextSensors != live.sensors {
+            live.sensors = nextSensors
+        }
     }
 
     // MARK: - Protokol ESP32 MicroSD Logger (@ESP:*)
@@ -1256,6 +1320,10 @@ final class JukenStore: ObservableObject {
     }
 
     func saveMapToDisk(_ map: JukenMapData, fileName: String) {
+        if activeSource == .fileData {
+            flushPendingFileMapCrc()
+        }
+        let targetMap = activeSource == .fileData ? fileMap : map
         let safe = fileName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
@@ -1264,7 +1332,7 @@ final class JukenStore: ObservableObject {
         let url = mapsDir.appendingPathComponent("\(finalName).j5map")
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        if let data = try? enc.encode(map) {
+        if let data = try? enc.encode(targetMap) {
             try? data.write(to: url, options: .atomic)
             reloadSavedMapFiles()
         }
@@ -1280,6 +1348,8 @@ final class JukenStore: ObservableObject {
         }
         JukenBinaryCodec.refreshCRCs(&loaded)
         fileMap = loaded
+        fileMapCrcDirty = false
+        fileMapStats = MapSummaryStats.compute(from: loaded)
         activeSource = .fileData
         showToast("Map \"\(loaded.name)\" dibuka ke FILE DATA")
     }
@@ -1338,14 +1408,19 @@ final class JukenStore: ObservableObject {
         return url
     }
 
-    // MARK: - Monitor Serial
+    // MARK: - Monitor Serial (Hemat CPU: DateFormatter statis + throttle baris a603 4 Hz)
 
     private func appendTrace(dir: String, summary: String) {
-        if dir == "RX" && summary.hasPrefix("a603;"), let first = serialTraces.first,
-           first.dir == "RX" && first.summary.hasPrefix("a603;") {
-            serialTraces[0] = SerialTraceEntry(id: traceSeq, time: Self.nowTimeStr(), dir: dir, summary: summary)
-            traceSeq += 1
-            return
+        if dir == "RX" && summary.hasPrefix("a603;") {
+            let nowTs = Date().timeIntervalSince1970
+            if let first = serialTraces.first, first.dir == "RX" && first.summary.hasPrefix("a603;") {
+                guard nowTs - lastA603TraceTime >= 0.25 else { return }
+                lastA603TraceTime = nowTs
+                serialTraces[0] = SerialTraceEntry(id: traceSeq, time: Self.nowTimeStr(), dir: dir, summary: summary)
+                traceSeq += 1
+                return
+            }
+            lastA603TraceTime = nowTs
         }
         serialTraces.insert(SerialTraceEntry(id: traceSeq, time: Self.nowTimeStr(), dir: dir, summary: summary), at: 0)
         traceSeq += 1
@@ -1355,8 +1430,6 @@ final class JukenStore: ObservableObject {
     }
 
     private static func nowTimeStr() -> String {
-        let df = DateFormatter()
-        df.dateFormat = "HH:mm:ss.SSS"
-        return df.string(from: Date())
+        traceTimeFormatter.string(from: Date())
     }
 }

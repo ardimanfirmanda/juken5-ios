@@ -402,16 +402,17 @@ struct FileDataManagerView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
 
-                    if let csvUrl = store.exportMapCSVFile(store.currentMap) {
-                        ShareLink(item: csvUrl) {
-                            Label("EKSPOR EXCEL CSV", systemImage: "tablecells.badge.ellipsis")
-                                .font(.system(size: 11, weight: .heavy))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(JukenTheme.amber)
-                                .foregroundColor(.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
+                    ShareLink(
+                        item: LazyCSVExport.forMap(store.currentMap),
+                        preview: SharePreview("\(store.currentMap.name).csv")
+                    ) {
+                        Label("EKSPOR EXCEL CSV", systemImage: "tablecells.badge.ellipsis")
+                            .font(.system(size: 11, weight: .heavy))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(JukenTheme.amber)
+                            .foregroundColor(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                 }
             }

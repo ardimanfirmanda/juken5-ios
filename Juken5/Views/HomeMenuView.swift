@@ -78,7 +78,7 @@ struct HomeMenuView: View {
                     Text("5++")
                         .font(.system(size: 18, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.1")
+                    Text("v3.2")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -344,7 +344,7 @@ struct HomeMenuView: View {
                 menuTile(
                     title: "BASE MAP",
                     sub: "Durasi Dasar Injektor (ms)",
-                    badge: String(format: "Max %.2f ms", store.currentMap.baseMapMs.max() ?? 0),
+                    badge: "Max \(JukenFormat.fixed2(store.currentMapStats.maxBaseMapMs)) ms",
                     icon: "square.grid.3x3.topleft.filled",
                     accent: JukenTheme.cyan,
                     route: .map2D(.baseMap)
@@ -352,7 +352,7 @@ struct HomeMenuView: View {
                 menuTile(
                     title: "FUEL CORRECTION",
                     sub: "Koreksi Bensin (%)",
-                    badge: "\(store.currentMap.fuelCorrection.min() ?? 0)%..\(store.currentMap.fuelCorrection.max() ?? 0)%",
+                    badge: "\(store.currentMapStats.minFuelCorr)%..\(store.currentMapStats.maxFuelCorr)%",
                     icon: "slider.horizontal.below.square.and.square.filled",
                     accent: JukenTheme.green,
                     route: .map2D(.fuelCorrection)
@@ -368,7 +368,7 @@ struct HomeMenuView: View {
                 menuTile(
                     title: "INJECTOR TIMING",
                     sub: "Sudut Semprotan (0–720°)",
-                    badge: "\(store.currentMap.injectorTiming.first ?? 0)°..\(store.currentMap.injectorTiming.max() ?? 0)°",
+                    badge: "\(store.currentMapStats.firstInjTiming)°..\(store.currentMapStats.maxInjTiming)°",
                     icon: "timer",
                     accent: JukenTheme.purple,
                     route: .map2D(.injectorTiming)
@@ -380,7 +380,7 @@ struct HomeMenuView: View {
                 menuTile(
                     title: "IGNITION TIMING",
                     sub: "Derajat Pengapian (° BTDC)",
-                    badge: String(format: "Max %.1f°", store.currentMap.ignitionTiming.max() ?? 0),
+                    badge: "Max \(JukenFormat.fixed1(store.currentMapStats.maxIgnTiming))°",
                     icon: "bolt.fill",
                     accent: JukenTheme.amber,
                     route: .map2D(.ignitionTiming)
@@ -440,7 +440,7 @@ struct HomeMenuView: View {
     }
 
     private var warnWarmUp: Bool {
-        (store.currentMap.ignWarmUpDeg.max() ?? 0) > 8.0
+        store.currentMapStats.maxIgnWarmUp > 8.0
     }
 
     private func sectionTitle(_ text: String) -> some View {

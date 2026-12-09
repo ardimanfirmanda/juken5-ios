@@ -1,4 +1,123 @@
 import Foundation
+import CoreTransferable
+import UniformTypeIdentifiers
+
+/// Ekspor CSV malas (lazy): tidak pernah memformat ribuan baris atau menulis file ke disk saat View.body dirender,
+/// melainkan hanya dijalankan saat pengguna benar-benar menekan tombol Bagikan CSV.
+struct LazyCSVExport: Transferable {
+    enum Payload {
+        case map(JukenMapData)
+        case log(DataLogSession)
+    }
+
+    let fileName: String
+    let payload: Payload
+
+    static func forMap(_ map: JukenMapData) -> LazyCSVExport {
+        LazyCSVExport(fileName: map.name, payload: .map(map))
+    }
+
+    static func forLog(_ session: DataLogSession) -> LazyCSVExport {
+        LazyCSVExport(fileName: session.id, payload: .log(session))
+    }
+
+    private func buildCSVString() -> String {
+        switch payload {
+        case .map(let map):
+            return JukenBinaryCodec.exportSpreadsheetCSV(map)
+        case .log(let session):
+            var rows: [String] = []
+            rows.reserveCapacity(session.samples.count + 1)
+            rows.append("time_ms,rpm,tps,afr,ign_deg,inj_ms,eot_c,iat_c,vbat_v")
+            for s in session.samples {
+                rows.append(
+                    "\(s.tMs),\(s.rpm),\(s.tps),\(JukenFormat.fixed1(s.afr)),\(JukenFormat.fixed1(s.ign)),\(JukenFormat.fixed2(s.inj)),\(JukenFormat.fixed1(s.eot)),\(JukenFormat.fixed1(s.iat)),\(JukenFormat.fixed1(s.vBat))"
+                )
+            }
+            return rows.joined(separator: "\r\n")
+        }
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .commaSeparatedText) { item in
+            let safe = item.fileName
+                .replacingOccurrences(of: " ", with: "_")
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalName = safe.isEmpty ? "Juken_Export" : safe
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(finalName).csv")
+            if let data = item.buildCSVString().data(using: .utf8) {
+                try data.write(to: url, options: .atomic)
+            }
+            return SentTransferredFile(url)
+        }
+    }
+}
+
+/// Pemformat desimal integer murni tanpa overhead bridging Objective-C String(format:)
+/// sehingga redraw Canvas 1.281 sel & ekspor CSV berjalan sangat ringan.
+enum JukenFormat {
+    static func fixed1(_ v: Double) -> String {
+        let t = Int((v * 10.0).rounded())
+        if t < 0 {
+            let a = abs(t)
+            return "-\(a / 10).\(a % 10)"
+        }
+        return "\(t / 10).\(t % 10)"
+    }
+
+    static func fixed2(_ v: Double) -> String {
+        let h = Int((v * 100.0).rounded())
+        let a = abs(h)
+        let whole = a / 100
+        let frac = a % 100
+        let fracStr = frac < 10 ? "0\(frac)" : "\(frac)"
+        return h < 0 ? "-\(whole).\(fracStr)" : "\(whole).\(fracStr)"
+    }
+}
+
+struct MapSummaryStats: Equatable {
+    var maxBaseMapMs: Double = 0
+    var minFuelCorr: Int = 0
+    var maxFuelCorr: Int = 0
+    var firstInjTiming: Int = 0
+    var maxInjTiming: Int = 0
+    var maxIgnTiming: Double = 0
+    var maxIgnWarmUp: Double = 0
+
+    static func compute(from map: JukenMapData) -> MapSummaryStats {
+        var maxBase = 0.0
+        var minCorr = Int.max
+        var maxCorr = Int.min
+        var maxInj = 0
+        var maxIgn = 0.0
+
+        for i in 0..<map.baseMapMs.count {
+            let b = map.baseMapMs[i]
+            if b > maxBase { maxBase = b }
+            let c = map.fuelCorrection[i]
+            if c < minCorr { minCorr = c }
+            if c > maxCorr { maxCorr = c }
+            let inj = map.injectorTiming[i]
+            if inj > maxInj { maxInj = inj }
+            let ign = map.ignitionTiming[i]
+            if ign > maxIgn { maxIgn = ign }
+        }
+        var maxWarm = -99.0
+        for w in map.ignWarmUpDeg where w > maxWarm { maxWarm = w }
+
+        return MapSummaryStats(
+            maxBaseMapMs: maxBase,
+            minFuelCorr: minCorr == Int.max ? 0 : minCorr,
+            maxFuelCorr: maxCorr == Int.min ? 0 : maxCorr,
+            firstInjTiming: map.injectorTiming.first ?? 0,
+            maxInjTiming: maxInj,
+            maxIgnTiming: maxIgn,
+            maxIgnWarmUp: maxWarm < -90 ? 0 : maxWarm
+        )
+    }
+}
 
 enum JukenAxes {
     static let tps: [Int] = [0, 2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100]
@@ -129,14 +248,42 @@ enum Map2DKind: String, CaseIterable, Identifiable {
         }
     }
 
+    var decimals: Int {
+        switch self {
+        case .baseMap, .effectivePulse: return 2
+        case .fuelCorrection, .injectorTiming: return 0
+        case .ignitionTiming, .afrTarget: return 1
+        }
+    }
+
+    var minAllowed: Double {
+        switch self {
+        case .baseMap, .effectivePulse: return 0.0
+        case .fuelCorrection: return -50.0
+        case .ignitionTiming: return 0.0
+        case .injectorTiming: return 0.0
+        case .afrTarget: return 10.0
+        }
+    }
+
+    var maxAllowed: Double {
+        switch self {
+        case .baseMap, .effectivePulse: return 18.0
+        case .fuelCorrection: return 50.0
+        case .ignitionTiming: return 90.0
+        case .injectorTiming: return 720.0
+        case .afrTarget: return 18.0
+        }
+    }
+
     func format(_ v: Double) -> String {
         switch self {
         case .baseMap, .effectivePulse:
-            return String(format: "%.2f", v)
+            return JukenFormat.fixed2(v)
         case .fuelCorrection, .injectorTiming:
-            return String(format: "%.0f", v)
+            return "\(Int(v.rounded()))"
         case .ignitionTiming, .afrTarget:
-            return String(format: "%.1f", v)
+            return JukenFormat.fixed1(v)
         }
     }
 }

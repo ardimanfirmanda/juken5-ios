@@ -17,8 +17,7 @@ struct Map2DEditorView: View {
     @State private var colStart: Int = 8
     @State private var colEnd: Int = 8
 
-    @State private var showSetValuePrompt = false
-    @State private var manualValueText = ""
+    @State private var editSpec: NumericEditSpec? = nil
 
     private let tpsHeaderW: CGFloat = 44
     private let rpmHeaderH: CGFloat = 26
@@ -38,6 +37,8 @@ struct Map2DEditorView: View {
     }
 
     var body: some View {
+        let _ = store.trailRevision
+
         VStack(spacing: 8) {
             topToolbar
             if liveFollow {
@@ -61,23 +62,48 @@ struct Map2DEditorView: View {
             selectedKind = initialKind
             liveFollow = liveFollowDefault
         }
-        .alert("Set Nilai Sel", isPresented: $showSetValuePrompt) {
-            TextField("Nilai (\(selectedKind.unit))", text: $manualValueText)
-                .keyboardType(.numbersAndPunctuation)
-            Button("Batal", role: .cancel) {}
-            Button("Terapkan") {
-                if let val = Double(manualValueText.replacingOccurrences(of: ",", with: ".")) {
-                    store.updateCurrentMap { map in
-                        for r in normRowRange {
-                            for c in normColRange {
-                                map.setCellValue(kind: selectedKind, row: r, col: c, value: val)
-                            }
-                        }
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
+    }
+
+    private func openManualEditForSelection() {
+        guard selectedKind.isEditable else {
+            store.showToast("Effective Bensin dihitung otomatis dari Base Map dan Fuel Correction")
+            return
+        }
+        guard store.isEditingAllowed else {
+            store.showToast("ECU DATA bersifat Read-Only. Salin atau pindah ke FILE DATA dulu.")
+            return
+        }
+        let rRange = normRowRange
+        let cRange = normColRange
+        let curVal = store.currentMap.cellValue(kind: selectedKind, row: rRange.lowerBound, col: cRange.lowerBound)
+        let count = rRange.count * cRange.count
+        let sub: String
+        if count == 1 {
+            sub = "Sel TPS \(JukenAxes.tps[rRange.lowerBound])% @ \(JukenAxes.rpm[cRange.lowerBound]) RPM"
+        } else {
+            sub = "Blok \(count) sel · TPS \(JukenAxes.tps[rRange.lowerBound])–\(JukenAxes.tps[rRange.upperBound])% @ \(JukenAxes.rpm[cRange.lowerBound])–\(JukenAxes.rpm[cRange.upperBound]) RPM"
+        }
+
+        let targetKind = selectedKind
+        editSpec = NumericEditSpec(
+            title: targetKind.rawValue,
+            subtitle: sub,
+            unit: targetKind.unit,
+            initialValue: curVal,
+            minValue: targetKind.minAllowed,
+            maxValue: targetKind.maxAllowed,
+            decimals: targetKind.decimals
+        ) { newVal in
+            store.updateCurrentMap { map in
+                for rr in rRange {
+                    for cc in cRange {
+                        map.setCellValue(kind: targetKind, row: rr, col: cc, value: newVal)
                     }
                 }
             }
-        } message: {
-            Text("Masukkan nilai baru untuk blok TPS \(JukenAxes.tps[normRowRange.lowerBound])–\(JukenAxes.tps[normRowRange.upperBound])% @ \(JukenAxes.rpm[normColRange.lowerBound])–\(JukenAxes.rpm[normColRange.upperBound]) RPM")
         }
     }
 
@@ -160,11 +186,11 @@ struct Map2DEditorView: View {
             Text("TPS \(store.live.tps)%")
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .foregroundColor(JukenTheme.cyan)
-            Text(store.live.afr > 0 ? String(format: "AFR %.1f", store.live.afr) : "AFR --")
+            Text(store.live.afr > 0 ? "AFR \(JukenFormat.fixed1(store.live.afr))" : "AFR --")
                 .font(.system(size: 12, weight: .heavy, design: .monospaced))
                 .foregroundColor(store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
             Spacer()
-            Text(String(format: "PW %.2fms", store.live.injPulseMs))
+            Text("PW \(JukenFormat.fixed2(store.live.injPulseMs))ms")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundColor(JukenTheme.amber)
         }
@@ -268,7 +294,7 @@ struct Map2DEditorView: View {
         }
     }
 
-    // MARK: - Tabel Heatmap 2D Berbasis Canvas (120 FPS + Jejak Merah Gradasi)
+    // MARK: - Tabel Heatmap 2D Berbasis Canvas (Ringan, 1 Draw Teks per Sel, Tap ke-2 Ketik Manual)
 
     private var mapCanvasGrid: some View {
         let cols = visibleCols
@@ -292,8 +318,15 @@ struct Map2DEditorView: View {
 
         return ScrollView([.horizontal, .vertical]) {
             Canvas { ctx, _ in
+                // Latar dasar tunggal seluruh grid untuk menghemat ratusan operasi fill
+                ctx.fill(Path(CGRect(x: 0, y: 0, width: totalW, height: totalH)), with: .color(JukenTheme.bg))
+                ctx.fill(
+                    Path(CGRect(x: tpsHeaderW, y: rpmHeaderH, width: totalW - tpsHeaderW, height: totalH - rpmHeaderH)),
+                    with: .color(JukenTheme.surface)
+                )
+
                 // 1. Pojok kiri atas "TPS"
-                let cornerRect = CGRect(x: 0, y: 0, width: tpsHeaderW, height: rpmHeaderH)
+                let cornerRect = CGRect(x: 0, y: 0, width: tpsHeaderW - 1, height: rpmHeaderH - 1)
                 ctx.fill(Path(cornerRect), with: .color(JukenTheme.surfaceElevated))
                 ctx.draw(
                     Text("TPS").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundColor(JukenTheme.amber),
@@ -319,7 +352,7 @@ struct Map2DEditorView: View {
                     )
                 }
 
-                // 3. Header Baris TPS & Sel Nilai
+                // 3. Header Baris TPS & Sel Nilai (1 ctx.draw per sel tanpa double-draw)
                 for r in 0..<JukenAxes.rows {
                     let y = rpmHeaderH + CGFloat(r) * cellH
                     let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
@@ -348,23 +381,15 @@ struct Map2DEditorView: View {
                         if showDelta {
                             let refVal = ecuRef.cellValue(kind: selectedKind, row: r, col: c)
                             let diff = val - refVal
-                            let bg: Color = abs(diff) < 0.005
-                                ? JukenTheme.surface
-                                : (diff > 0 ? JukenTheme.green.opacity(0.35) : JukenTheme.red.opacity(0.35))
-                            ctx.fill(Path(cRect), with: .color(bg))
+                            if abs(diff) >= 0.005 {
+                                let bg: Color = diff > 0 ? JukenTheme.green.opacity(0.35) : JukenTheme.red.opacity(0.35)
+                                ctx.fill(Path(cRect), with: .color(bg))
+                            }
                             if hits > 0 {
-                                ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity).opacity(0.32)))
-                                ctx.stroke(Path(cRect.insetBy(dx: 0.9, dy: 0.9)), with: .color(JukenTheme.trailBorderColor(intensity: intensity)), lineWidth: 1.6)
+                                ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity).opacity(0.30)))
+                                ctx.stroke(Path(cRect.insetBy(dx: 0.8, dy: 0.8)), with: .color(JukenTheme.trailBorderColor(intensity: intensity)), lineWidth: 1.5)
                             }
                             let txt = abs(diff) < 0.005 ? "0" : (diff > 0 ? "+\(selectedKind.format(diff))" : selectedKind.format(diff))
-                            if hits > 0 {
-                                ctx.draw(
-                                    Text(txt)
-                                        .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
-                                        .foregroundColor(Color.black.opacity(0.65)),
-                                    at: CGPoint(x: cRect.midX, y: cRect.midY + 0.8)
-                                )
-                            }
                             ctx.draw(
                                 Text(txt)
                                     .font(.system(size: hits > 0 ? 10.5 : 10, weight: hits > 0 ? .heavy : .bold, design: .monospaced))
@@ -372,34 +397,21 @@ struct Map2DEditorView: View {
                                 at: CGPoint(x: cRect.midX, y: cRect.midY)
                             )
                         } else if hits > 0 {
-                            // Sel yang pernah dilewati: gradasi merah berkontras tinggi + bayangan halus agar angka tetap sangat jelas
                             ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity)))
                             ctx.stroke(
                                 Path(cRect.insetBy(dx: 0.5, dy: 0.5)),
                                 with: .color(JukenTheme.trailBorderColor(intensity: intensity)),
                                 lineWidth: 0.9
                             )
-                            let label = selectedKind.format(val)
                             ctx.draw(
-                                Text(label)
-                                    .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
-                                    .foregroundColor(Color.black.opacity(0.65)),
-                                at: CGPoint(x: cRect.midX, y: cRect.midY + 0.8)
-                            )
-                            ctx.draw(
-                                Text(label)
+                                Text(selectedKind.format(val))
                                     .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
                                     .foregroundColor(.white),
                                 at: CGPoint(x: cRect.midX, y: cRect.midY)
                             )
                         } else {
-                            // Saat ada jejak merah aktif, redam sedikit heatmap sel belum dilewati agar jejak merah tidak tertukar warna coklat/oranye
-                            if hasAnyTrail {
-                                ctx.fill(Path(cRect), with: .color(JukenTheme.surface))
-                                ctx.fill(Path(cRect), with: .color(JukenTheme.heatmapColor(kind: selectedKind, value: val).opacity(0.32)))
-                            } else {
-                                ctx.fill(Path(cRect), with: .color(JukenTheme.heatmapColor(kind: selectedKind, value: val)))
-                            }
+                            let hmCol = JukenTheme.heatmapColor(kind: selectedKind, value: val)
+                            ctx.fill(Path(cRect), with: .color(hasAnyTrail ? hmCol.opacity(0.32) : hmCol))
                             ctx.draw(
                                 Text(selectedKind.format(val))
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -421,7 +433,7 @@ struct Map2DEditorView: View {
                     ctx.stroke(Path(selRect), with: .color(JukenTheme.amber), lineWidth: 2.2)
                 }
 
-                // 5. Crosshair Sel Aktif Mesin (Live) — kontras putih + hijau agar jelas di atas jejak merah
+                // 5. Crosshair Sel Aktif Mesin (Live)
                 if showLiveCursor && engineRunning && liveC < cols {
                     let lx = tpsHeaderW + CGFloat(liveC) * cellW
                     let ly = rpmHeaderH + CGFloat(liveR) * cellH
@@ -440,6 +452,9 @@ struct Map2DEditorView: View {
                     rowEnd = tappedRow
                     colEnd = tappedCol
                     blockSelectMode = false
+                } else if rowStart == tappedRow && rowEnd == tappedRow && colStart == tappedCol && colEnd == tappedCol {
+                    // Ketuk kedua pada sel yang sudah terpilih langsung membuka papan ketik angka manual
+                    openManualEditForSelection()
                 } else {
                     rowStart = tappedRow
                     rowEnd = tappedRow
@@ -463,6 +478,7 @@ struct Map2DEditorView: View {
         let multiCount = normRowRange.count * normColRange.count
         let selectedCellHits = store.trailHits(row: r, col: c)
         let selectedCellAfr = store.trailAverageAfr(row: r, col: c)
+        let canEdit = selectedKind.isEditable && store.isEditingAllowed
         let blockHits: Int = {
             guard multiCount > 1 else { return selectedCellHits }
             var total = 0
@@ -476,7 +492,7 @@ struct Map2DEditorView: View {
 
         return JukenCard(padding: 10) {
             VStack(spacing: 8) {
-                HStack {
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         if multiCount == 1 {
                             Text("TPS \(JukenAxes.tps[r])% @ \(JukenAxes.rpm[c]) RPM")
@@ -488,13 +504,13 @@ struct Map2DEditorView: View {
                                 .foregroundColor(JukenTheme.amber)
                                 .lineLimit(1)
                         }
-                        Text("Nilai: \(selectedKind.format(curVal)) \(selectedKind.unit) · Duty Inj: \(String(format: "%.0f%%", duty))")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        Text("Duty Inj: \(Int(duty.rounded()))%\(canEdit ? " · Ketuk angka/sel untuk ketik" : "")")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundColor(JukenTheme.textSecondary)
 
                         if multiCount == 1 && selectedCellHits > 0 {
                             if let avgAfr = selectedCellAfr {
-                                Text(String(format: "Jejak: %d× dilewati · AFR rata-rata %.1f", selectedCellHits, avgAfr))
+                                Text("Jejak: \(selectedCellHits)× dilewati · AFR rata-rata \(JukenFormat.fixed1(avgAfr))")
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundColor(JukenTheme.red)
                             } else {
@@ -508,7 +524,17 @@ struct Map2DEditorView: View {
                                 .foregroundColor(JukenTheme.red)
                         }
                     }
+
                     Spacer()
+
+                    EditableValuePill(
+                        text: "\(selectedKind.format(curVal)) \(selectedKind.unit)",
+                        isEditable: canEdit,
+                        fontSize: 13,
+                        accent: JukenTheme.textPrimary
+                    ) {
+                        openManualEditForSelection()
+                    }
 
                     Button {
                         blockSelectMode.toggle()
@@ -516,9 +542,9 @@ struct Map2DEditorView: View {
                             store.showToast("Ketuk sel sudut akhir untuk memilih blok")
                         }
                     } label: {
-                        Text(blockSelectMode ? "KETUK AKHIR..." : "PILIH BLOK")
+                        Text(blockSelectMode ? "AKHIR..." : "BLOK")
                             .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                            .padding(.horizontal, 9)
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                             .background(blockSelectMode ? JukenTheme.amber : JukenTheme.surfaceElevated)
                             .foregroundColor(blockSelectMode ? .black : JukenTheme.textPrimary)
@@ -554,10 +580,9 @@ struct Map2DEditorView: View {
                         stepBtn("-\(cleanNum(selectedKind.stepSmall))", delta: -selectedKind.stepSmall, color: JukenTheme.cyan)
 
                         Button {
-                            manualValueText = selectedKind.format(curVal)
-                            showSetValuePrompt = true
+                            openManualEditForSelection()
                         } label: {
-                            Text("SET NILAI")
+                            Label("KETIK ANGKA", systemImage: "keyboard")
                                 .font(.system(size: 11, weight: .heavy))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
@@ -592,6 +617,6 @@ struct Map2DEditorView: View {
     }
 
     private func cleanNum(_ v: Double) -> String {
-        v.truncatingRemainder(dividingBy: 1.0) == 0 ? String(format: "%.0f", v) : String(format: "%g", v)
+        v.truncatingRemainder(dividingBy: 1.0) == 0 ? "\(Int(v.rounded()))" : String(format: "%g", v)
     }
 }

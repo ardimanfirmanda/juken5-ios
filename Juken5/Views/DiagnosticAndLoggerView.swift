@@ -253,16 +253,17 @@ struct DataLoggerAndAfrView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
 
-                                if let csvUrl = store.exportLogCSVFile(session) {
-                                    ShareLink(item: csvUrl) {
-                                        Label("CSV", systemImage: "square.and.arrow.up")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 7)
-                                            .background(JukenTheme.surfaceElevated)
-                                            .foregroundColor(JukenTheme.textPrimary)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    }
+                                ShareLink(
+                                    item: LazyCSVExport.forLog(session),
+                                    preview: SharePreview("\(session.title).csv")
+                                ) {
+                                    Label("CSV", systemImage: "square.and.arrow.up")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .background(JukenTheme.surfaceElevated)
+                                        .foregroundColor(JukenTheme.textPrimary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
 
                                 Spacer()

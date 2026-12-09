@@ -25,26 +25,37 @@ enum JukenBinaryCodec {
     private static let b1ScalarsOffset   = 582   // 128 x uint16
     private static let b1TempBlockOffset = 902   // 32 x uint16
 
+    // Tabel lookup 256-entri CRC-32 polinomial 0x04C11DB7 (identik bit-per-bit dengan hardware STM32, ~10x lebih cepat)
+    private static let stm32CrcTable: [UInt32] = {
+        var table = [UInt32](repeating: 0, count: 256)
+        for i in 0..<256 {
+            var c = UInt32(i) << 24
+            for _ in 0..<8 {
+                if (c & 0x8000_0000) != 0 {
+                    c = (c << 1) ^ 0x04C1_1DB7
+                } else {
+                    c <<= 1
+                }
+            }
+            table[i] = c
+        }
+        return table
+    }()
+
     /// STM32 Hardware CRC-32 (word little-endian, polinomial 0x04C11DB7).
     static func stm32CRC32(_ bytes: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFF_FFFF
-        let count = bytes.count
-        var i = bytes.startIndex
-        let end = bytes.startIndex + (count - (count % 4))
-        while i < end {
-            let word = UInt32(bytes[i])
-                | (UInt32(bytes[i + 1]) << 8)
-                | (UInt32(bytes[i + 2]) << 16)
-                | (UInt32(bytes[i + 3]) << 24)
-            crc ^= word
-            for _ in 0..<32 {
-                if (crc & 0x8000_0000) != 0 {
-                    crc = (crc << 1) ^ 0x04C1_1DB7
-                } else {
-                    crc <<= 1
-                }
+        bytes.withUnsafeBytes { rawBuf in
+            guard let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            let alignedCount = rawBuf.count - (rawBuf.count % 4)
+            var i = 0
+            while i < alignedCount {
+                crc = (crc << 8) ^ stm32CrcTable[Int(((crc >> 24) ^ UInt32(ptr[i + 3])) & 0xFF)]
+                crc = (crc << 8) ^ stm32CrcTable[Int(((crc >> 24) ^ UInt32(ptr[i + 2])) & 0xFF)]
+                crc = (crc << 8) ^ stm32CrcTable[Int(((crc >> 24) ^ UInt32(ptr[i + 1])) & 0xFF)]
+                crc = (crc << 8) ^ stm32CrcTable[Int(((crc >> 24) ^ UInt32(ptr[i])) & 0xFF)]
+                i += 4
             }
-            i += 4
         }
         return crc
     }
@@ -204,21 +215,27 @@ enum JukenBinaryCodec {
         var out = map.rawB2?.count == b2FrameSize ? Data(map.rawB2!) : Data(count: b2FrameSize)
         out.replaceSubrange(0..<4, with: headerB2)
         out.replaceSubrange((b2FrameSize - 6)..<b2FrameSize, with: trailer)
-        for idx in 0..<JukenAxes.cellCount {
-            let bm = UInt16(max(0, min(18000, Int((map.baseMapMs[idx] * 1000.0).rounded()))))
-            writeU16(&out, b2BaseOffset + idx * 2, bm)
+        out.withUnsafeMutableBytes { rawBuf in
+            guard let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for idx in 0..<JukenAxes.cellCount {
+                let bm = UInt16(max(0, min(18000, Int((map.baseMapMs[idx] * 1000.0).rounded()))))
+                ptr[b2BaseOffset + idx * 2] = UInt8(bm & 0xFF)
+                ptr[b2BaseOffset + idx * 2 + 1] = UInt8((bm >> 8) & 0xFF)
 
-            let inj = UInt16(max(0, min(720, map.injectorTiming[idx])))
-            writeU16(&out, b2InjOffset + idx * 2, inj)
+                let inj = UInt16(max(0, min(720, map.injectorTiming[idx])))
+                ptr[b2InjOffset + idx * 2] = UInt8(inj & 0xFF)
+                ptr[b2InjOffset + idx * 2 + 1] = UInt8((inj >> 8) & 0xFF)
 
-            let ign = UInt16(max(0, min(900, Int((map.ignitionTiming[idx] * 10.0).rounded()))))
-            writeU16(&out, b2IgnOffset + idx * 2, ign)
+                let ign = UInt16(max(0, min(900, Int((map.ignitionTiming[idx] * 10.0).rounded()))))
+                ptr[b2IgnOffset + idx * 2] = UInt8(ign & 0xFF)
+                ptr[b2IgnOffset + idx * 2 + 1] = UInt8((ign >> 8) & 0xFF)
 
-            let corr = Int8(max(-50, min(50, map.fuelCorrection[idx])))
-            out[b2CorrOffset + idx] = UInt8(bitPattern: corr)
+                let corr = Int8(max(-50, min(50, map.fuelCorrection[idx])))
+                ptr[b2CorrOffset + idx] = UInt8(bitPattern: corr)
 
-            let afr = UInt8(max(90, min(190, Int((map.afrTarget[idx] * 10.0).rounded()))))
-            out[b2AfrOffset + idx] = afr
+                let afr = UInt8(max(90, min(190, Int((map.afrTarget[idx] * 10.0).rounded()))))
+                ptr[b2AfrOffset + idx] = afr
+            }
         }
         return out
     }

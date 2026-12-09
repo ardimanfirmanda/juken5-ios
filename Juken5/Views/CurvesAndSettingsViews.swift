@@ -5,11 +5,14 @@ import Charts
 
 struct FuelIgnitionStartView: View {
     @EnvironmentObject private var store: JukenStore
+    @State private var editSpec: NumericEditSpec? = nil
 
     var body: some View {
+        let _ = store.trailRevision
+
         ScrollView {
             VStack(spacing: 14) {
-                sourceModeBanner
+                SourceSwitchHeader()
 
                 JukenCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -18,11 +21,26 @@ struct FuelIgnitionStartView: View {
                                 .font(.system(size: 12, weight: .heavy, design: .monospaced))
                                 .foregroundColor(JukenTheme.amber)
                             Spacer()
-                            Text(String(format: "%.1f° BTDC", store.currentMap.ignitionStartDeg))
-                                .font(.system(size: 20, weight: .black, design: .monospaced))
-                                .foregroundColor(JukenTheme.green)
+                            EditableValuePill(
+                                text: "\(JukenFormat.fixed1(store.currentMap.ignitionStartDeg))° BTDC",
+                                isEditable: store.isEditingAllowed,
+                                fontSize: 17,
+                                accent: JukenTheme.green
+                            ) {
+                                openManual(
+                                    title: "IGNITION START",
+                                    subtitle: "Sudut pengapian saat tombol starter ditekan",
+                                    unit: "° BTDC",
+                                    initial: store.currentMap.ignitionStartDeg,
+                                    min: 0.0,
+                                    max: 20.0,
+                                    decimals: 1
+                                ) { v in
+                                    store.updateCurrentMap { $0.ignitionStartDeg = (v * 10.0).rounded() / 10.0 }
+                                }
+                            }
                         }
-                        Text("Rekomendasi Juken: 4° s/d 12°. Makin tinggi kompresi (mis. 12:1), makin kecil angkanya agar bebas kick-back.")
+                        Text("Rekomendasi Juken: 4° s/d 12°. Ketuk angka di kanan atas untuk ketik manual, atau geser slider.")
                             .font(.system(size: 11))
                             .foregroundColor(JukenTheme.textSecondary)
 
@@ -86,12 +104,28 @@ struct FuelIgnitionStartView: View {
                         .frame(height: 150)
 
                         ForEach(0..<16, id: \.self) { idx in
+                            let tC = JukenAxes.temp[idx]
                             tempRow(
-                                tempC: JukenAxes.temp[idx],
-                                valueText: String(format: "+%.2f ms", store.currentMap.fuelStartMs[idx]),
+                                tempC: tC,
+                                valueText: "+\(JukenFormat.fixed2(store.currentMap.fuelStartMs[idx])) ms",
                                 isCurrentTemp: store.isConnected && store.live.rpm >= 300 && store.live.eot > 0 && JukenAxes.nearestTempIdx(store.live.eot) == idx,
                                 trailHits: store.trailTempHits[idx],
                                 trailMaxHits: store.trailMaxTempHits,
+                                onTapValue: {
+                                    openManual(
+                                        title: "FUEL START (\(tC) °C)",
+                                        subtitle: "Tambahan semprotan bensin starter pada suhu \(tC) °C",
+                                        unit: "ms",
+                                        initial: store.currentMap.fuelStartMs[idx],
+                                        min: 0.0,
+                                        max: 15.0,
+                                        decimals: 2
+                                    ) { v in
+                                        store.updateCurrentMap {
+                                            $0.fuelStartMs[idx] = (v * 100.0).rounded() / 100.0
+                                        }
+                                    }
+                                },
                                 onMinus: {
                                     store.updateCurrentMap {
                                         $0.fuelStartMs[idx] = max(0.0, (($0.fuelStartMs[idx] - 0.10) * 100).rounded() / 100)
@@ -112,10 +146,25 @@ struct FuelIgnitionStartView: View {
         .background(JukenTheme.bg.ignoresSafeArea())
         .navigationTitle("FUEL & IGN START")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
     }
 
-    private var sourceModeBanner: some View {
-        SourceSwitchHeader()
+    private func openManual(
+        title: String, subtitle: String, unit: String,
+        initial: Double, min: Double, max: Double, decimals: Int,
+        commit: @escaping (Double) -> Void
+    ) {
+        guard store.isEditingAllowed else {
+            store.showToast("ECU DATA bersifat Read-Only. Ketuk Edit di FILE untuk mengetik angka.")
+            return
+        }
+        editSpec = NumericEditSpec(
+            title: title, subtitle: subtitle, unit: unit,
+            initialValue: initial, minValue: min, maxValue: max, decimals: decimals,
+            onCommit: commit
+        )
     }
 }
 
@@ -124,9 +173,11 @@ struct FuelIgnitionStartView: View {
 struct WarmUpEditorView: View {
     @EnvironmentObject private var store: JukenStore
     @State private var tab = 0 // 0 = Ign Warm Up, 1 = Fuel Warm Up
+    @State private var editSpec: NumericEditSpec? = nil
 
     var body: some View {
-        let maxIgnWarm = store.currentMap.ignWarmUpDeg.max() ?? 0
+        let _ = store.trailRevision
+        let maxIgnWarm = store.currentMapStats.maxIgnWarmUp
 
         ScrollView {
             VStack(spacing: 14) {
@@ -138,7 +189,7 @@ struct WarmUpEditorView: View {
                             HStack {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundColor(JukenTheme.red)
-                                Text("PERINGATAN IGNITION WARM UP (+\(String(format: "%.0f°", maxIgnWarm)))")
+                                Text("PERINGATAN IGNITION WARM UP (+\(Int(maxIgnWarm.rounded()))°)")
                                     .font(.system(size: 12, weight: .heavy))
                                     .foregroundColor(JukenTheme.red)
                             }
@@ -179,7 +230,7 @@ struct WarmUpEditorView: View {
                                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                                 .foregroundColor(tab == 0 ? JukenTheme.amber : JukenTheme.cyan)
                             Spacer()
-                            Text(store.isConnected && store.live.eot > 0 ? String(format: "EOT: %.1f°C", store.live.eot) : "EOT: --")
+                            Text(store.isConnected && store.live.eot > 0 ? "EOT: \(JukenFormat.fixed1(store.live.eot))°C" : "EOT: --")
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                                 .foregroundColor(JukenTheme.green)
                             TrailControlPills(hasTrail: store.trailMaxTempHits > 0)
@@ -212,14 +263,31 @@ struct WarmUpEditorView: View {
                         .frame(height: 150)
 
                         ForEach(0..<16, id: \.self) { idx in
+                            let tC = JukenAxes.temp[idx]
                             let isLiveTemp = store.isConnected && store.live.rpm >= 300 && store.live.eot > 0 && JukenAxes.nearestTempIdx(store.live.eot) == idx
                             if tab == 0 {
+                                let deg = store.currentMap.ignWarmUpDeg[idx]
                                 tempRow(
-                                    tempC: JukenAxes.temp[idx],
-                                    valueText: String(format: "+%.1f°", store.currentMap.ignWarmUpDeg[idx]),
+                                    tempC: tC,
+                                    valueText: "\(deg >= 0 ? "+" : "")\(JukenFormat.fixed1(deg))°",
                                     isCurrentTemp: isLiveTemp,
                                     trailHits: store.trailTempHits[idx],
                                     trailMaxHits: store.trailMaxTempHits,
+                                    onTapValue: {
+                                        openManual(
+                                            title: "IGNITION WARM UP (\(tC) °C)",
+                                            subtitle: "Koreksi sudut pengapian pada suhu mesin \(tC) °C",
+                                            unit: "°",
+                                            initial: deg,
+                                            min: -10.0,
+                                            max: 30.0,
+                                            decimals: 1
+                                        ) { v in
+                                            store.updateCurrentMap {
+                                                $0.ignWarmUpDeg[idx] = (v * 10.0).rounded() / 10.0
+                                            }
+                                        }
+                                    },
                                     onMinus: {
                                         store.updateCurrentMap {
                                             $0.ignWarmUpDeg[idx] = max(-10.0, (($0.ignWarmUpDeg[idx] - 0.5) * 10).rounded() / 10)
@@ -232,12 +300,28 @@ struct WarmUpEditorView: View {
                                     }
                                 )
                             } else {
+                                let ms = store.currentMap.fuelWarmUpMs[idx]
                                 tempRow(
-                                    tempC: JukenAxes.temp[idx],
-                                    valueText: String(format: "+%.2f ms", store.currentMap.fuelWarmUpMs[idx]),
+                                    tempC: tC,
+                                    valueText: "+\(JukenFormat.fixed2(ms)) ms",
                                     isCurrentTemp: isLiveTemp,
                                     trailHits: store.trailTempHits[idx],
                                     trailMaxHits: store.trailMaxTempHits,
+                                    onTapValue: {
+                                        openManual(
+                                            title: "FUEL WARM UP (\(tC) °C)",
+                                            subtitle: "Tambahan semprotan bensin pada suhu mesin \(tC) °C",
+                                            unit: "ms",
+                                            initial: ms,
+                                            min: 0.0,
+                                            max: 10.0,
+                                            decimals: 2
+                                        ) { v in
+                                            store.updateCurrentMap {
+                                                $0.fuelWarmUpMs[idx] = (v * 100.0).rounded() / 100.0
+                                            }
+                                        }
+                                    },
                                     onMinus: {
                                         store.updateCurrentMap {
                                             $0.fuelWarmUpMs[idx] = max(0.0, (($0.fuelWarmUpMs[idx] - 0.10) * 100).rounded() / 100)
@@ -259,6 +343,25 @@ struct WarmUpEditorView: View {
         .background(JukenTheme.bg.ignoresSafeArea())
         .navigationTitle("WARM UP")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
+    }
+
+    private func openManual(
+        title: String, subtitle: String, unit: String,
+        initial: Double, min: Double, max: Double, decimals: Int,
+        commit: @escaping (Double) -> Void
+    ) {
+        guard store.isEditingAllowed else {
+            store.showToast("ECU DATA bersifat Read-Only. Ketuk Edit di FILE untuk mengetik angka.")
+            return
+        }
+        editSpec = NumericEditSpec(
+            title: title, subtitle: subtitle, unit: unit,
+            initialValue: initial, minValue: min, maxValue: max, decimals: decimals,
+            onCommit: commit
+        )
     }
 }
 
@@ -266,6 +369,7 @@ struct WarmUpEditorView: View {
 
 struct IdleDecelJetView: View {
     @EnvironmentObject private var store: JukenStore
+    @State private var editSpec: NumericEditSpec? = nil
 
     var body: some View {
         ScrollView {
@@ -277,6 +381,17 @@ struct IdleDecelJetView: View {
                     subtitle: "Koreksi persentase semprotan bensin saat bukaan gas 0% di putaran stasioner.",
                     valueText: "\(store.currentMap.idleFuel)%",
                     accent: JukenTheme.green,
+                    onTapValue: {
+                        openManual(
+                            title: "IDLE FUEL",
+                            subtitle: "Koreksi bensin langsam pada TPS 0%",
+                            unit: "%",
+                            initial: Double(store.currentMap.idleFuel),
+                            min: -50, max: 50, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.idleFuel = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.idleFuel = max(-50, $0.idleFuel - 1) } },
                     onPlus: { store.updateCurrentMap { $0.idleFuel = min(50, $0.idleFuel + 1) } }
                 )
@@ -284,8 +399,19 @@ struct IdleDecelJetView: View {
                 scalarStepperCard(
                     title: "DECELERATION FUEL TIME",
                     subtitle: "Durasi pengayaan bensin saat tutup gas mendadak dari RPM tinggi untuk mencegah nembak di knalpot.",
-                    valueText: String(format: "%.1f dtk", store.currentMap.decelFuelTime),
+                    valueText: "\(JukenFormat.fixed1(store.currentMap.decelFuelTime)) dtk",
                     accent: JukenTheme.cyan,
+                    onTapValue: {
+                        openManual(
+                            title: "DECELERATION FUEL TIME",
+                            subtitle: "Durasi bensin ekstra saat tutup gas mendadak",
+                            unit: "dtk",
+                            initial: store.currentMap.decelFuelTime,
+                            min: 0.0, max: 15.0, decimals: 1
+                        ) { v in
+                            store.updateCurrentMap { $0.decelFuelTime = (v * 10.0).rounded() / 10.0 }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.decelFuelTime = max(0.0, (($0.decelFuelTime - 0.5) * 10).rounded() / 10) } },
                     onPlus: { store.updateCurrentMap { $0.decelFuelTime = min(15.0, (($0.decelFuelTime + 0.5) * 10).rounded() / 10) } }
                 )
@@ -295,6 +421,17 @@ struct IdleDecelJetView: View {
                     subtitle: "Kepekaan pompa akselerasi terhadap sentakan bukaan TPS mendadak.",
                     valueText: "\(store.currentMap.jetFuelPump)",
                     accent: JukenTheme.amber,
+                    onTapValue: {
+                        openManual(
+                            title: "JET FUEL SENSITIVITY",
+                            subtitle: "Kepekaan deteksi sentakan bukaan TPS",
+                            unit: "",
+                            initial: Double(store.currentMap.jetFuelPump),
+                            min: 0, max: 100, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.jetFuelPump = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.jetFuelPump = max(0, $0.jetFuelPump - 1) } },
                     onPlus: { store.updateCurrentMap { $0.jetFuelPump = min(100, $0.jetFuelPump + 1) } }
                 )
@@ -302,8 +439,19 @@ struct IdleDecelJetView: View {
                 scalarStepperCard(
                     title: "JET FUEL PULSE WIDTH (JFW)",
                     subtitle: "Tambahan semprotan bensin ekstra (ms) saat akselerasi spontan.",
-                    valueText: String(format: "%.1f ms", store.currentMap.jetFuelWidth),
+                    valueText: "\(JukenFormat.fixed1(store.currentMap.jetFuelWidth)) ms",
                     accent: JukenTheme.purple,
+                    onTapValue: {
+                        openManual(
+                            title: "JET FUEL PULSE WIDTH",
+                            subtitle: "Tambahan semprotan bensin akselerasi spontan",
+                            unit: "ms",
+                            initial: store.currentMap.jetFuelWidth,
+                            min: 0.0, max: 15.0, decimals: 1
+                        ) { v in
+                            store.updateCurrentMap { $0.jetFuelWidth = (v * 10.0).rounded() / 10.0 }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.jetFuelWidth = max(0.0, (($0.jetFuelWidth - 0.1) * 10).rounded() / 10) } },
                     onPlus: { store.updateCurrentMap { $0.jetFuelWidth = min(15.0, (($0.jetFuelWidth + 0.1) * 10).rounded() / 10) } }
                 )
@@ -313,6 +461,17 @@ struct IdleDecelJetView: View {
                     subtitle: "Target bukaan katup udara langsam (bila memakai ISC elektrik; tidak berpengaruh pada ISC manual).",
                     valueText: "\(store.currentMap.ismStep) step",
                     accent: JukenTheme.textPrimary,
+                    onTapValue: {
+                        openManual(
+                            title: "ISM / STEPPER IDLE",
+                            subtitle: "Target langkah katup udara langsam elektrik",
+                            unit: "step",
+                            initial: Double(store.currentMap.ismStep),
+                            min: 0, max: 120, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.ismStep = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.ismStep = max(0, $0.ismStep - 1) } },
                     onPlus: { store.updateCurrentMap { $0.ismStep = min(120, $0.ismStep + 1) } }
                 )
@@ -322,6 +481,25 @@ struct IdleDecelJetView: View {
         .background(JukenTheme.bg.ignoresSafeArea())
         .navigationTitle("IDLE · DECEL · JET")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
+    }
+
+    private func openManual(
+        title: String, subtitle: String, unit: String,
+        initial: Double, min: Double, max: Double, decimals: Int,
+        commit: @escaping (Double) -> Void
+    ) {
+        guard store.isEditingAllowed else {
+            store.showToast("ECU DATA bersifat Read-Only. Ketuk Edit di FILE untuk mengetik angka.")
+            return
+        }
+        editSpec = NumericEditSpec(
+            title: title, subtitle: subtitle, unit: unit,
+            initialValue: initial, minValue: min, maxValue: max, decimals: decimals,
+            onCommit: commit
+        )
     }
 }
 
@@ -329,6 +507,7 @@ struct IdleDecelJetView: View {
 
 struct LimiterAndTempView: View {
     @EnvironmentObject private var store: JukenStore
+    @State private var editSpec: NumericEditSpec? = nil
 
     var body: some View {
         ScrollView {
@@ -337,9 +516,20 @@ struct LimiterAndTempView: View {
 
                 scalarStepperCard(
                     title: "ECU RPM LIMITER",
-                    subtitle: "Batas putaran mesin maksimum (fuel/spark cut). Untuk klep standar Vario 150 + per klep racing aman di 10.500–11.200 RPM.",
+                    subtitle: "Batas putaran mesin maksimum (fuel/spark cut). Ketuk angka untuk ketik langsung.",
                     valueText: "\(store.currentMap.limiterRpm) RPM",
                     accent: JukenTheme.red,
+                    onTapValue: {
+                        openManual(
+                            title: "ECU RPM LIMITER",
+                            subtitle: "Batas putaran mesin maksimum",
+                            unit: "RPM",
+                            initial: Double(store.currentMap.limiterRpm),
+                            min: 5000, max: 16000, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.limiterRpm = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.limiterRpm = max(5000, $0.limiterRpm - 100) } },
                     onPlus: { store.updateCurrentMap { $0.limiterRpm = min(16000, $0.limiterRpm + 100) } }
                 )
@@ -349,6 +539,17 @@ struct LimiterAndTempView: View {
                     subtitle: "Suhu cairan pendingin saat kipas elektrik diaktifkan oleh ECU.",
                     valueText: "\(store.currentMap.fanTempC) °C",
                     accent: JukenTheme.cyan,
+                    onTapValue: {
+                        openManual(
+                            title: "FAN RADIATOR ON TEMP",
+                            subtitle: "Suhu aktif kipas radiator elektrik",
+                            unit: "°C",
+                            initial: Double(store.currentMap.fanTempC),
+                            min: 65, max: 115, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.fanTempC = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.fanTempC = max(65, $0.fanTempC - 1) } },
                     onPlus: { store.updateCurrentMap { $0.fanTempC = min(115, $0.fanTempC + 1) } }
                 )
@@ -358,6 +559,17 @@ struct LimiterAndTempView: View {
                     subtitle: "Ambang suhu mesin untuk memundurkan pengapian otomatis demi melindungi piston.",
                     valueText: "\(store.currentMap.overheatRetardTempC) °C",
                     accent: JukenTheme.amber,
+                    onTapValue: {
+                        openManual(
+                            title: "OVERHEAT RETARD TEMP",
+                            subtitle: "Ambang suhu proteksi mundur pengapian",
+                            unit: "°C",
+                            initial: Double(store.currentMap.overheatRetardTempC),
+                            min: 80, max: 135, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.overheatRetardTempC = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.overheatRetardTempC = max(80, $0.overheatRetardTempC - 1) } },
                     onPlus: { store.updateCurrentMap { $0.overheatRetardTempC = min(135, $0.overheatRetardTempC + 1) } }
                 )
@@ -365,8 +577,19 @@ struct LimiterAndTempView: View {
                 scalarStepperCard(
                     title: "OVERHEAT RETARD ANGLE",
                     subtitle: "Besarnya pemunduran sudut pengapian ketika suhu melewati ambang overheat.",
-                    valueText: String(format: "-%.1f°", store.currentMap.overheatRetardDeg),
+                    valueText: "-\(JukenFormat.fixed1(store.currentMap.overheatRetardDeg))°",
                     accent: JukenTheme.purple,
+                    onTapValue: {
+                        openManual(
+                            title: "OVERHEAT RETARD ANGLE",
+                            subtitle: "Besar sudut pemunduran pengapian saat overheat",
+                            unit: "°",
+                            initial: store.currentMap.overheatRetardDeg,
+                            min: 0.0, max: 12.0, decimals: 1
+                        ) { v in
+                            store.updateCurrentMap { $0.overheatRetardDeg = (v * 10.0).rounded() / 10.0 }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.overheatRetardDeg = max(0.0, (($0.overheatRetardDeg - 0.5) * 10).rounded() / 10) } },
                     onPlus: { store.updateCurrentMap { $0.overheatRetardDeg = min(12.0, (($0.overheatRetardDeg + 0.5) * 10).rounded() / 10) } }
                 )
@@ -376,6 +599,17 @@ struct LimiterAndTempView: View {
                     subtitle: "Putaran aktif VVA (hanya dipakai pada tipe mesin dengan aktuator VVA).",
                     valueText: "\(store.currentMap.vvaRpm) RPM",
                     accent: JukenTheme.green,
+                    onTapValue: {
+                        openManual(
+                            title: "VVA / SOLENOID RPM",
+                            subtitle: "Putaran mesin saat solenoid VVA diaktifkan",
+                            unit: "RPM",
+                            initial: Double(store.currentMap.vvaRpm),
+                            min: 3000, max: 13000, decimals: 0
+                        ) { v in
+                            store.updateCurrentMap { $0.vvaRpm = Int(v.rounded()) }
+                        }
+                    },
                     onMinus: { store.updateCurrentMap { $0.vvaRpm = max(3000, $0.vvaRpm - 100) } },
                     onPlus: { store.updateCurrentMap { $0.vvaRpm = min(13000, $0.vvaRpm + 100) } }
                 )
@@ -385,6 +619,25 @@ struct LimiterAndTempView: View {
         .background(JukenTheme.bg.ignoresSafeArea())
         .navigationTitle("LIMITER & SUHU")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
+    }
+
+    private func openManual(
+        title: String, subtitle: String, unit: String,
+        initial: Double, min: Double, max: Double, decimals: Int,
+        commit: @escaping (Double) -> Void
+    ) {
+        guard store.isEditingAllowed else {
+            store.showToast("ECU DATA bersifat Read-Only. Ketuk Edit di FILE untuk mengetik angka.")
+            return
+        }
+        editSpec = NumericEditSpec(
+            title: title, subtitle: subtitle, unit: unit,
+            initialValue: initial, minValue: min, maxValue: max, decimals: decimals,
+            onCommit: commit
+        )
     }
 }
 
@@ -392,8 +645,11 @@ struct LimiterAndTempView: View {
 
 struct DwellAndTpsView: View {
     @EnvironmentObject private var store: JukenStore
+    @State private var editSpec: NumericEditSpec? = nil
 
     var body: some View {
+        let _ = store.trailRevision
+
         ScrollView {
             VStack(spacing: 14) {
                 SourceSwitchHeader()
@@ -413,27 +669,57 @@ struct DwellAndTpsView: View {
                             .tint(JukenTheme.cyan)
 
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text("TPS TUTUP (0%)")
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundColor(JukenTheme.textMuted)
-                                Text("\(store.currentMap.tpsMinRaw) ADC")
-                                    .font(.system(size: 16, weight: .heavy, design: .monospaced))
-                                    .foregroundColor(JukenTheme.green)
-                                Text(String(format: "≈ %.2f V", Double(store.currentMap.tpsMinRaw) / 4095.0 * 5.0))
+                                EditableValuePill(
+                                    text: "\(store.currentMap.tpsMinRaw) ADC",
+                                    isEditable: store.isEditingAllowed,
+                                    fontSize: 15,
+                                    accent: JukenTheme.green
+                                ) {
+                                    openManual(
+                                        title: "TPS TUTUP (0%)",
+                                        subtitle: "Nilai ADC 12-bit saat gas tertutup penuh",
+                                        unit: "ADC",
+                                        initial: Double(store.currentMap.tpsMinRaw),
+                                        min: 0,
+                                        max: Double(max(50, store.currentMap.tpsMaxRaw - 50)),
+                                        decimals: 0
+                                    ) { v in
+                                        store.updateCurrentMap { $0.tpsMinRaw = Int(v.rounded()) }
+                                    }
+                                }
+                                Text("≈ \(JukenFormat.fixed2(Double(store.currentMap.tpsMinRaw) / 4095.0 * 5.0)) V")
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(JukenTheme.textSecondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text("TPS PENUH (100%)")
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundColor(JukenTheme.textMuted)
-                                Text("\(store.currentMap.tpsMaxRaw) ADC")
-                                    .font(.system(size: 16, weight: .heavy, design: .monospaced))
-                                    .foregroundColor(JukenTheme.amber)
-                                Text(String(format: "≈ %.2f V", Double(store.currentMap.tpsMaxRaw) / 4095.0 * 5.0))
+                                EditableValuePill(
+                                    text: "\(store.currentMap.tpsMaxRaw) ADC",
+                                    isEditable: store.isEditingAllowed,
+                                    fontSize: 15,
+                                    accent: JukenTheme.amber
+                                ) {
+                                    openManual(
+                                        title: "TPS PENUH (100%)",
+                                        subtitle: "Nilai ADC 12-bit saat gas dibuka penuh",
+                                        unit: "ADC",
+                                        initial: Double(store.currentMap.tpsMaxRaw),
+                                        min: Double(min(4045, store.currentMap.tpsMinRaw + 50)),
+                                        max: 4095,
+                                        decimals: 0
+                                    ) { v in
+                                        store.updateCurrentMap { $0.tpsMaxRaw = Int(v.rounded()) }
+                                    }
+                                }
+                                Text("≈ \(JukenFormat.fixed2(Double(store.currentMap.tpsMaxRaw) / 4095.0 * 5.0)) V")
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(JukenTheme.textSecondary)
                             }
@@ -470,13 +756,32 @@ struct DwellAndTpsView: View {
 
                         let dwellMax = store.dwellMaxBucketHits
                         ForEach(stride(from: 0, to: 41, by: 4).map { $0 }, id: \.self) { c in
+                            let rpmVal = JukenAxes.rpm[c]
                             tempRow(
-                                tempC: JukenAxes.rpm[c],
+                                tempC: rpmVal,
                                 unitLabel: "RPM",
-                                valueText: String(format: "%.2f ms", store.currentMap.dwellMs[c]),
+                                valueText: "\(JukenFormat.fixed2(store.currentMap.dwellMs[c])) ms",
                                 isCurrentTemp: store.isConnected && store.live.rpm >= 300 && abs(store.live.activeRpmCol - c) <= 1,
                                 trailHits: store.dwellBucketHits(centerCol: c),
                                 trailMaxHits: dwellMax,
+                                onTapValue: {
+                                    openManual(
+                                        title: "DWELL KOIL (\(rpmVal) RPM)",
+                                        subtitle: "Durasi pengisian koil pengapian di sekitar \(rpmVal) RPM",
+                                        unit: "ms",
+                                        initial: store.currentMap.dwellMs[c],
+                                        min: 1.0,
+                                        max: 6.0,
+                                        decimals: 2
+                                    ) { v in
+                                        let rounded = (v * 100.0).rounded() / 100.0
+                                        store.updateCurrentMap {
+                                            for k in max(0, c - 1)...min(60, c + 2) {
+                                                $0.dwellMs[k] = rounded
+                                            }
+                                        }
+                                    }
+                                },
                                 onMinus: {
                                     store.updateCurrentMap {
                                         for k in max(0, c - 1)...min(60, c + 2) {
@@ -501,6 +806,25 @@ struct DwellAndTpsView: View {
         .background(JukenTheme.bg.ignoresSafeArea())
         .navigationTitle("DWELL & KALIB TPS")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
+    }
+
+    private func openManual(
+        title: String, subtitle: String, unit: String,
+        initial: Double, min: Double, max: Double, decimals: Int,
+        commit: @escaping (Double) -> Void
+    ) {
+        guard store.isEditingAllowed else {
+            store.showToast("ECU DATA bersifat Read-Only. Ketuk Edit di FILE untuk mengetik angka.")
+            return
+        }
+        editSpec = NumericEditSpec(
+            title: title, subtitle: subtitle, unit: unit,
+            initialValue: initial, minValue: min, maxValue: max, decimals: decimals,
+            onCommit: commit
+        )
     }
 }
 
@@ -597,6 +921,7 @@ private func tempRow(
     isCurrentTemp: Bool,
     trailHits: Int = 0,
     trailMaxHits: Int = 0,
+    onTapValue: @escaping () -> Void,
     onMinus: @escaping () -> Void,
     onPlus: @escaping () -> Void
 ) -> some View {
@@ -607,6 +932,7 @@ private func tempRow(
         isCurrentTemp: isCurrentTemp,
         trailHits: trailHits,
         trailMaxHits: trailMaxHits,
+        onTapValue: onTapValue,
         onMinus: onMinus,
         onPlus: onPlus
     )
@@ -620,6 +946,7 @@ private struct TempRowView: View {
     let isCurrentTemp: Bool
     let trailHits: Int
     let trailMaxHits: Int
+    let onTapValue: () -> Void
     let onMinus: () -> Void
     let onPlus: () -> Void
 
@@ -627,12 +954,11 @@ private struct TempRowView: View {
         let showHit = store.showMapTrail && trailHits > 0
         let intensity = showHit ? JukenTheme.trailIntensity(hits: trailHits, maxHits: trailMaxHits) : 0.0
 
-        HStack {
+        HStack(spacing: 6) {
             Text("\(tempC) \(unitLabel)")
                 .font(.system(size: 12, weight: showHit ? .heavy : .bold, design: .monospaced))
                 .foregroundColor(isCurrentTemp ? JukenTheme.green : (showHit ? .white : JukenTheme.textSecondary))
-                .shadow(color: showHit ? .black.opacity(0.6) : .clear, radius: 0.6, x: 0, y: 0.7)
-                .frame(width: 84, alignment: .leading)
+                .frame(width: 80, alignment: .leading)
             if isCurrentTemp {
                 Text("LIVE")
                     .font(.system(size: 9, weight: .heavy, design: .monospaced))
@@ -651,11 +977,17 @@ private struct TempRowView: View {
                     .foregroundColor(.white)
                     .clipShape(Capsule())
             }
-            Spacer()
-            Text(valueText)
-                .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                .foregroundColor(showHit ? .white : JukenTheme.textPrimary)
-                .shadow(color: showHit ? .black.opacity(0.65) : .clear, radius: 0.6, x: 0, y: 0.7)
+            Spacer(minLength: 2)
+
+            EditableValuePill(
+                text: valueText,
+                isEditable: store.isEditingAllowed,
+                fontSize: 13,
+                accent: JukenTheme.textPrimary,
+                onWhiteTrail: showHit,
+                onTap: onTapValue
+            )
+
             if store.isEditingAllowed {
                 Button("−", action: onMinus)
                     .buttonStyle(StepPillStyle(color: JukenTheme.cyan))
@@ -682,10 +1014,19 @@ private func scalarStepperCard(
     subtitle: String,
     valueText: String,
     accent: Color,
+    onTapValue: @escaping () -> Void,
     onMinus: @escaping () -> Void,
     onPlus: @escaping () -> Void
 ) -> some View {
-    ScalarStepperCardView(title: title, subtitle: subtitle, valueText: valueText, accent: accent, onMinus: onMinus, onPlus: onPlus)
+    ScalarStepperCardView(
+        title: title,
+        subtitle: subtitle,
+        valueText: valueText,
+        accent: accent,
+        onTapValue: onTapValue,
+        onMinus: onMinus,
+        onPlus: onPlus
+    )
 }
 
 private struct ScalarStepperCardView: View {
@@ -694,6 +1035,7 @@ private struct ScalarStepperCardView: View {
     let subtitle: String
     let valueText: String
     let accent: Color
+    let onTapValue: () -> Void
     let onMinus: () -> Void
     let onPlus: () -> Void
 
@@ -705,18 +1047,33 @@ private struct ScalarStepperCardView: View {
                         .font(.system(size: 12, weight: .heavy, design: .monospaced))
                         .foregroundColor(accent)
                     Spacer()
-                    Text(valueText)
-                        .font(.system(size: 20, weight: .black, design: .monospaced))
-                        .foregroundColor(JukenTheme.textPrimary)
+                    EditableValuePill(
+                        text: valueText,
+                        isEditable: store.isEditingAllowed,
+                        fontSize: 18,
+                        accent: JukenTheme.textPrimary,
+                        onTap: onTapValue
+                    )
                 }
                 Text(subtitle)
                     .font(.system(size: 11))
                     .foregroundColor(JukenTheme.textSecondary)
                 if store.isEditingAllowed {
-                    HStack {
+                    HStack(spacing: 8) {
                         Button("− Kurangi", action: onMinus)
                             .buttonStyle(StepPillStyle(color: JukenTheme.cyan))
-                        Spacer()
+
+                        Button(action: onTapValue) {
+                            Label("Ketik Manual", systemImage: "keyboard")
+                                .font(.system(size: 11, weight: .heavy))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(JukenTheme.amber.opacity(0.18))
+                                .foregroundColor(JukenTheme.amber)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.amber.opacity(0.5), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+
                         Button("+ Tambah", action: onPlus)
                             .buttonStyle(StepPillStyle(color: JukenTheme.green))
                     }
