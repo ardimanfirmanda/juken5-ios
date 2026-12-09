@@ -139,7 +139,7 @@ struct DataLoggerAndAfrView: View {
 
                 Picker("Sumber Log", selection: $sourceTab) {
                     Text("Log di iPhone (\(store.savedLogs.count))").tag(0)
-                    Text("Mode Saku ESP32 (\(store.espLogs.count))").tag(1)
+                    Text("MicroSD ESP32 (\(store.espLogs.count))").tag(1)
                 }
                 .pickerStyle(.segmented)
 
@@ -288,12 +288,12 @@ struct DataLoggerAndAfrView: View {
             JukenCard(padding: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("BLACKBOX SAKU ESP32 (LITTLEFS)")
+                        Text("PEREKAM MICRO SD ESP32")
                             .font(.system(size: 11, weight: .heavy, design: .monospaced))
                             .foregroundColor(JukenTheme.green)
                         Spacer()
                         StatusPill(
-                            label: store.espStatus.recording ? "MEREKAM SAKU" : "SIAGA",
+                            label: store.espStatus.recording ? "MEREKAM SD" : "SIAGA",
                             color: store.espStatus.recording ? JukenTheme.red : JukenTheme.green
                         )
                         Button("Segarkan") {
@@ -321,13 +321,13 @@ struct DataLoggerAndAfrView: View {
                     }
                     .tint(JukenTheme.green)
 
-                    if store.connectionMode != .simulator && store.isConnected {
+                    if store.isConnected {
                         HStack(spacing: 8) {
                             if store.espStatus.recording {
                                 Button {
                                     store.markEspPocketRecording()
                                 } label: {
-                                    Label("TANDA SAKU", systemImage: "flag.fill")
+                                    Label("TANDA SD", systemImage: "flag.fill")
                                         .font(.system(size: 11, weight: .heavy))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 8)
@@ -339,7 +339,7 @@ struct DataLoggerAndAfrView: View {
                                 Button {
                                     store.stopEspPocketRecording()
                                 } label: {
-                                    Label("STOP REKAM ESP32", systemImage: "stop.fill")
+                                    Label("STOP REKAM MICRO SD", systemImage: "stop.fill")
                                         .font(.system(size: 11, weight: .heavy))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 8)
@@ -351,7 +351,7 @@ struct DataLoggerAndAfrView: View {
                                 Button {
                                     store.startEspPocketRecording()
                                 } label: {
-                                    Label("MULAI REKAM DI FLASH ESP32", systemImage: "externaldrive.fill.badge.plus")
+                                    Label("MULAI REKAM DI MICRO SD ESP32", systemImage: "sdcard.fill")
                                         .font(.system(size: 11, weight: .heavy))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 8)
@@ -360,12 +360,11 @@ struct DataLoggerAndAfrView: View {
                                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.green.opacity(0.45), lineWidth: 1))
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
-                                .disabled(store.espStatus.demoMode)
                             }
                         }
                     }
 
-                    Text("Ruang bebas ESP32: \(store.espStatus.freeKb) KB · Terpakai: \(store.espStatus.usedKb) KB")
+                    Text("MicroSD bebas: \(store.espStatus.freeKb / 1024) MB (\(store.espStatus.freeKb) KB) · Terpakai: \(store.espStatus.usedKb) KB")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(JukenTheme.textSecondary)
                 }
@@ -373,7 +372,7 @@ struct DataLoggerAndAfrView: View {
 
             if store.espLogs.isEmpty {
                 JukenCard {
-                    Text(store.connectionMode == .simulator ? "Mode Simulasi aktif. Sambungkan BLE/Wi-Fi ke ESP32 untuk melihat rekaman Mode Saku." : "Belum ada file rekaman di memori ESP32.")
+                    Text(!store.isConnected ? "Belum terhubung ke ESP32. Sambungkan lewat Wi-Fi Only, BT Only, atau Keduanya untuk melihat log MicroSD." : "Belum ada file rekaman CSV di MicroSD ESP32.")
                         .font(.system(size: 11))
                         .foregroundColor(JukenTheme.textSecondary)
                         .frame(maxWidth: .infinity)

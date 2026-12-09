@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 1. SHEET KONEKSI (BLUETOOTH BLE + WI-FI + SIMULASI)
+// MARK: - 1. SHEET KONEKSI (3 MODE MURNI TANPA SIMULASI: WI-FI ONLY, BT ONLY, KEDUANYA)
 
 struct ConnectionSheetView: View {
     @EnvironmentObject private var store: JukenStore
@@ -11,18 +11,22 @@ struct ConnectionSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    currentStatusCard
-                    if store.connectionMode != .simulator && store.isConnected {
+                    modeSelectorCard
+                    channelStatusCard
+                    if store.connectionMode.usesWiFi {
+                        wifiSectionCard
+                    }
+                    if store.connectionMode.usesBT {
+                        bleSectionCard
+                    }
+                    if store.isConnected {
                         espHardwareControlCard
                     }
-                    wifiSectionCard
-                    simulatorCard
-                    bleOptionalCard
                 }
                 .padding(14)
             }
             .background(JukenTheme.bg.ignoresSafeArea())
-            .navigationTitle("Koneksi ECU & ESP32")
+            .navigationTitle("Mode Koneksi ESP32")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -36,89 +40,142 @@ struct ConnectionSheetView: View {
         .preferredColorScheme(.dark)
     }
 
-    private var currentStatusCard: some View {
+    private var modeSelectorCard: some View {
         JukenCard(padding: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("STATUS SAAT INI")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(JukenTheme.textMuted)
-                    Text("\(store.connectionMode.rawValue) · \(store.connectedDeviceName)")
-                        .font(.system(size: 14, weight: .heavy))
-                        .foregroundColor(JukenTheme.textPrimary)
-                    Text(store.connectionStage)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(store.isConnected ? JukenTheme.green : JukenTheme.amber)
-                }
-                Spacer()
-                StatusPill(label: store.isConnected ? "AKTIF" : "IDLE", color: store.isConnected ? JukenTheme.green : JukenTheme.red)
-            }
-        }
-    }
-
-    private var espHardwareControlCard: some View {
-        JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("STATUS HARDWARE ESP32 (Juken5Mode)", systemImage: "memorychip")
+                    Text("PILIH MODE KONEKSI iPHONE")
                         .font(.system(size: 11, weight: .heavy, design: .monospaced))
                         .foregroundColor(JukenTheme.amber)
                     Spacer()
                     StatusPill(
-                        label: store.espStatus.ecuConnected ? "ECU LOCKED" : (store.espStatus.demoMode ? "DEMO OLED" : "SCAN UART"),
-                        color: store.espStatus.ecuConnected ? JukenTheme.green : (store.espStatus.demoMode ? JukenTheme.cyan : JukenTheme.amber)
+                        label: store.isConnected ? "\(store.activeChannel.rawValue) AKTIF" : "TERPUTUS",
+                        color: store.isConnected ? JukenTheme.green : JukenTheme.red
                     )
                 }
 
-                Text(
-                    store.espStatus.ecuConnected
-                    ? "Soket ECU terkunci pada \(store.espStatus.ecuBaud) bps · Memori bebas \(store.espStatus.freeKb) KB"
-                    : "Baud aktif \(store.espStatus.ecuBaud) bps · Memori bebas \(store.espStatus.freeKb) KB"
-                )
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(JukenTheme.textSecondary)
+                Picker("Mode Koneksi", selection: Binding(
+                    get: { store.connectionMode },
+                    set: { store.selectConnectionMode($0) }
+                )) {
+                    ForEach(ConnectionMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text(store.connectionMode.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundColor(JukenTheme.textSecondary)
 
                 HStack(spacing: 8) {
                     Button {
-                        store.toggleEspDemoMode()
+                        store.connectSelectedMode(urlText: wifiInput)
                     } label: {
                         Label(
-                            store.espStatus.demoMode ? "MATIKAN DEMO ESP32" : "TES DEMO ESP32 (TANPA MOTOR)",
-                            systemImage: store.espStatus.demoMode ? "pause.circle.fill" : "play.circle.fill"
+                            "SAMBUNGKAN (\(store.connectionMode.rawValue.uppercased()))",
+                            systemImage: "bolt.horizontal.circle.fill"
                         )
-                        .font(.system(size: 11, weight: .heavy))
+                        .font(.system(size: 12, weight: .heavy))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(store.espStatus.demoMode ? JukenTheme.amber : JukenTheme.surfaceElevated)
-                        .foregroundColor(store.espStatus.demoMode ? .black : JukenTheme.cyan)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.cyan.opacity(0.45), lineWidth: 1))
+                        .padding(.vertical, 10)
+                        .background(JukenTheme.green)
+                        .foregroundColor(.black)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
-                    .disabled(store.espStatus.ecuConnected || store.espStatus.recording)
 
-                    Button {
-                        store.refreshEspBlackbox()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(9)
-                            .background(JukenTheme.surfaceElevated)
-                            .foregroundColor(JukenTheme.textPrimary)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    if store.isConnected {
+                        Button {
+                            store.disconnectAll()
+                        } label: {
+                            Text("PUTUS")
+                                .font(.system(size: 11, weight: .heavy))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(JukenTheme.red.opacity(0.22))
+                                .foregroundColor(JukenTheme.red)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.red.opacity(0.5), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
                     }
                 }
             }
         }
+    }
+
+    private var channelStatusCard: some View {
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("STATUS KANAL LANGSUNG")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(JukenTheme.textMuted)
+
+                HStack(spacing: 10) {
+                    channelBadge(
+                        title: "WI-FI ESP32",
+                        icon: "wifi",
+                        enabled: store.connectionMode.usesWiFi,
+                        connected: store.isWifiConnected,
+                        isPrimary: store.activeChannel == .wifi,
+                        detail: store.wifiStageText
+                    )
+                    channelBadge(
+                        title: "BLUETOOTH BLE",
+                        icon: "dot.radiowaves.left.and.right",
+                        enabled: store.connectionMode.usesBT,
+                        connected: store.isBleConnected,
+                        isPrimary: store.activeChannel == .ble,
+                        detail: store.bleStageText
+                    )
+                }
+            }
+        }
+    }
+
+    private func channelBadge(title: String, icon: String, enabled: Bool, connected: Bool, isPrimary: Bool, detail: String) -> some View {
+        let accent: Color = !enabled ? JukenTheme.textMuted : (connected ? (isPrimary ? JukenTheme.green : JukenTheme.cyan) : JukenTheme.amber)
+        let statusLbl: String = !enabled ? "NONAKTIF" : (connected ? (isPrimary ? "UTAMA" : "SIAGA") : "MENUNGGU")
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(accent)
+                Text(title)
+                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                    .foregroundColor(JukenTheme.textPrimary)
+                Spacer(minLength: 0)
+            }
+            Text(statusLbl)
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundColor(accent)
+            Text(detail)
+                .font(.system(size: 10))
+                .foregroundColor(JukenTheme.textSecondary)
+                .lineLimit(2)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(JukenTheme.surfaceElevated)
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(accent.opacity(enabled ? 0.45 : 0.18), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 
     private var wifiSectionCard: some View {
         JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                Label("WI-FI ESP32 (MODE LOGGER — UTAMA)", systemImage: "wifi")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundColor(JukenTheme.green)
+                HStack {
+                    Label("KONFIGURASI WI-FI ESP32", systemImage: "wifi")
+                        .font(.system(size: 12, weight: .heavy))
+                        .foregroundColor(JukenTheme.green)
+                    Spacer()
+                    StatusPill(
+                        label: store.isWifiConnected ? "TERHUBUNG" : "SIAP",
+                        color: store.isWifiConnected ? JukenTheme.green : JukenTheme.amber
+                    )
+                }
 
-                Text("1. Pastikan OLED ESP32 di mode Logger (WiFi+OLED) — tahan BOOT 1,5 dtk jika masih di BT Bridge.\n2. Hubungkan Wi-Fi iPhone ke Juken5-Logger (sandi: aa112233), lalu ketuk tombol di bawah.")
+                Text("1. Hubungkan Wi-Fi iPhone ke Juken5-Logger (sandi: aa112233).\n2. Data Seluler 4G/5G tetap boleh menyala — aplikasi v3 otomatis mengikat jalur Wi-Fi lokal.")
                     .font(.system(size: 11))
                     .foregroundColor(JukenTheme.textSecondary)
 
@@ -131,123 +188,150 @@ struct ConnectionSheetView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
                 Button {
-                    Task {
-                        await store.connectWiFi(urlText: wifiInput)
-                        if store.isConnected { dismiss() }
-                    }
+                    store.connectWiFiNow(urlText: wifiInput)
                 } label: {
-                    Text("SAMBUNGKAN WI-FI ESP32")
-                        .font(.system(size: 12, weight: .heavy))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(JukenTheme.green)
-                        .foregroundColor(.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-            }
-        }
-    }
-
-    private var bleOptionalCard: some View {
-        JukenCard(padding: 12) {
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Hanya untuk firmware khusus BLE NUS (bukan mode Logger Wi-Fi murni).")
-                            .font(.system(size: 10))
-                            .foregroundColor(JukenTheme.textSecondary)
-                        Spacer()
-                        Text(store.bleStateText)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(JukenTheme.textMuted)
-                    }
-
-                    HStack(spacing: 8) {
-                        Button {
-                            store.connectBLEAuto()
-                        } label: {
-                            Text("AUTO-KONEK BLE")
-                                .font(.system(size: 11, weight: .heavy))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(JukenTheme.surfaceElevated)
-                                .foregroundColor(JukenTheme.cyan)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-
-                        Button {
-                            store.scanBLE(allDevices: true)
-                        } label: {
-                            Text("SCAN SEMUA")
-                                .font(.system(size: 11, weight: .bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(JukenTheme.surfaceElevated)
-                                .foregroundColor(JukenTheme.textPrimary)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-
-                    if !store.discoveredBLE.isEmpty {
-                        Divider().background(JukenTheme.border)
-                        ForEach(store.discoveredBLE) { dev in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(dev.name)
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundColor(JukenTheme.textPrimary)
-                                    Text("Sinyal \(dev.rssi) dBm")
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(JukenTheme.textSecondary)
-                                }
-                                Spacer()
-                                Button("Sambungkan") {
-                                    store.connectBLEDevice(dev)
-                                    dismiss()
-                                }
-                                .font(.system(size: 11, weight: .heavy))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(JukenTheme.amber)
-                                .foregroundColor(.black)
-                                .clipShape(Capsule())
-                            }
-                            .padding(.vertical, 3)
-                        }
-                    }
-                }
-                .padding(.top, 8)
-            } label: {
-                Label("BLUETOOTH BLE (OPSIONAL / CADANGAN)", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(JukenTheme.textSecondary)
-            }
-            .tint(JukenTheme.textSecondary)
-        }
-    }
-
-    private var simulatorCard: some View {
-        JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("MODE SIMULASI ECU (TANPA MOTOR)", systemImage: "cpu")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundColor(JukenTheme.amber)
-                Text("Uji semua menu Juken 5+, Live Tuning, dan Data Logger dengan map Vario 125 KZR 59mm secara offline.")
-                    .font(.system(size: 11))
-                    .foregroundColor(JukenTheme.textSecondary)
-                Button {
-                    store.connectSimulator()
-                    dismiss()
-                } label: {
-                    Text("AKTIFKAN SIMULATOR")
+                    Text(store.isWifiConnected ? "SAMBUNG ULANG WI-FI" : "KONEK WI-FI SEKARANG")
                         .font(.system(size: 12, weight: .heavy))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(JukenTheme.amber)
-                        .foregroundColor(.black)
+                        .background(JukenTheme.surfaceElevated)
+                        .foregroundColor(JukenTheme.green)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.green.opacity(0.45), lineWidth: 1))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
+        }
+    }
+
+    private var bleSectionCard: some View {
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("BLUETOOTH BLE ESP32 (Juken5-iOS)", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 12, weight: .heavy))
+                        .foregroundColor(JukenTheme.cyan)
+                    Spacer()
+                    Text(store.bleStateText)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(store.isBleConnected ? JukenTheme.green : JukenTheme.textMuted)
+                }
+
+                Text("Terhubung langsung ke BLE ESP32 (Juken5-iOS) tanpa memutus Wi-Fi rumah atau internet iPhone. (Catatan: Juken5-BT HC-05 khusus untuk PC Windows / Android).")
+                    .font(.system(size: 11))
+                    .foregroundColor(JukenTheme.textSecondary)
+
+                HStack(spacing: 8) {
+                    Button {
+                        store.scanBLE(allDevices: false)
+                    } label: {
+                        Text(store.isBleConnected ? "PINDAI ULANG JUKEN" : "AUTO-KONEK Juken5-iOS")
+                            .font(.system(size: 11, weight: .heavy))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(JukenTheme.cyan)
+                            .foregroundColor(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    Button {
+                        store.scanBLE(allDevices: true)
+                    } label: {
+                        Text("SCAN SEMUA")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(JukenTheme.surfaceElevated)
+                            .foregroundColor(JukenTheme.textPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+
+                if !store.discoveredBLE.isEmpty {
+                    Divider().background(JukenTheme.border)
+                    ForEach(store.discoveredBLE) { dev in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(dev.name)
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(JukenTheme.textPrimary)
+                                Text("Sinyal \(dev.rssi) dBm\(dev.hasNusService ? " · Layanan NUS" : "")")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(JukenTheme.textSecondary)
+                            }
+                            Spacer()
+                            Button("Sambungkan") {
+                                store.connectBLEDevice(dev)
+                            }
+                            .font(.system(size: 11, weight: .heavy))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(JukenTheme.amber)
+                            .foregroundColor(.black)
+                            .clipShape(Capsule())
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+        }
+    }
+
+    private var espHardwareControlCard: some View {
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("HARDWARE ESP32 & MICRO SD", systemImage: "memorychip")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.amber)
+                    Spacer()
+                    StatusPill(
+                        label: store.espStatus.ecuConnected ? "ECU 57600 AKTIF" : "MENUNGGU ECU",
+                        color: store.espStatus.ecuConnected ? JukenTheme.green : JukenTheme.amber
+                    )
+                }
+
+                Text(
+                    String(
+                        format: "UART ECU %d bps · MicroSD Sisa %.1f MB · Radio ESP32: %@",
+                        store.espStatus.ecuBaud,
+                        Double(store.espStatus.freeKb) / 1024.0,
+                        store.espStatus.radioMode
+                    )
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(JukenTheme.textSecondary)
+
+                HStack(spacing: 6) {
+                    espRadioButton("ESP: WIFI+BT", code: "BOTH")
+                    espRadioButton("ESP: WIFI", code: "WIFI")
+                    espRadioButton("ESP: BT", code: "BT")
+                    Button {
+                        store.refreshEspBlackbox()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .bold))
+                            .padding(8)
+                            .background(JukenTheme.surfaceElevated)
+                            .foregroundColor(JukenTheme.textPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                }
+            }
+        }
+    }
+
+    private func espRadioButton(_ label: String, code: String) -> some View {
+        let active = store.espStatus.radioMode == code
+        return Button {
+            store.setEspHardwareRadioMode(code)
+        } label: {
+            Text(label)
+                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(active ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                .foregroundColor(active ? .black : JukenTheme.textSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
         }
     }
 }

@@ -33,11 +33,9 @@ struct HomeMenuView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         topHeaderBar
+                        quickModeStrip
                         ecuControlDeck
                         liveMiniStrip
-                        if store.connectionMode == .simulator {
-                            simulatorQuickRig
-                        }
                         menuSections
                     }
                     .padding(.horizontal, 14)
@@ -63,12 +61,12 @@ struct HomeMenuView: View {
             .alert("Mode Aman Read-Only Aktif", isPresented: $showReadOnlyInfo) {
                 Button("Mengerti", role: .cancel) {}
             } message: {
-                Text("Untuk melindungi ECU motor, fitur EXECUTE (Tulis ke ECU) masih dikunci. Semua fitur GET MAP (baca semua tabel asli ECU), Live Tuning View, Edit di FILE DATA, Bandingkan Map, Ekspor Excel CSV, dan Data Logger sudah aktif 100%.")
+                Text("Untuk melindungi ECU motor, fitur EXECUTE (Tulis ke ECU) masih dikunci. Semua fitur GET MAP (baca semua tabel asli ECU), Live Tuning View, Edit di FILE DATA, Bandingkan Map, Ekspor Excel CSV, dan Data Logger MicroSD sudah aktif 100%.")
             }
         }
     }
 
-    // MARK: - Header & Control Deck
+    // MARK: - Header, Mode Strip & Control Deck
 
     private var topHeaderBar: some View {
         HStack(spacing: 10) {
@@ -80,7 +78,7 @@ struct HomeMenuView: View {
                     Text("5++")
                         .font(.system(size: 18, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("PRO iOS")
+                    Text("v3.0")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -104,7 +102,7 @@ struct HomeMenuView: View {
                         .fill(store.isConnected ? JukenTheme.green : JukenTheme.red)
                         .frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(shortConnTitle)
+                        Text(store.connectionMode.rawValue)
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(JukenTheme.textPrimary)
                         Text(shortConnSubLabel)
@@ -124,28 +122,54 @@ struct HomeMenuView: View {
         }
     }
 
-    private var shortConnTitle: String {
-        switch store.connectionMode {
-        case .ble: return "BLE iOS"
-        case .wifi: return "Wi-Fi AP"
-        case .simulator: return "Simulasi"
-        }
-    }
-
     private var shortConnSubLabel: String {
         guard store.isConnected else { return "TERPUTUS" }
-        guard store.connectionMode != .simulator else { return "TERHUBUNG" }
-        if store.espStatus.ecuConnected { return "ECU AKTIF" }
-        if store.espStatus.demoMode { return "DEMO ESP" }
-        return "SCAN ECU"
+        if store.connectionMode == .both && store.isWifiConnected && store.isBleConnected {
+            return store.espStatus.ecuConnected ? "WF+BT · ECU" : "WIFI + BT"
+        }
+        if store.espStatus.ecuConnected { return "\(store.activeChannel.rawValue) · ECU" }
+        return "\(store.activeChannel.rawValue) AKTIF"
     }
 
     private var shortConnSubColor: Color {
         guard store.isConnected else { return JukenTheme.red }
-        guard store.connectionMode != .simulator else { return JukenTheme.green }
-        if store.espStatus.ecuConnected { return JukenTheme.green }
-        if store.espStatus.demoMode { return JukenTheme.cyan }
-        return JukenTheme.amber
+        return store.espStatus.ecuConnected ? JukenTheme.green : JukenTheme.cyan
+    }
+
+    private var quickModeStrip: some View {
+        JukenCard(padding: 10) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Picker("Mode Koneksi", selection: Binding(
+                        get: { store.connectionMode },
+                        set: { store.selectConnectionMode($0) }
+                    )) {
+                        ForEach(ConnectionMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Button {
+                        if store.isConnected {
+                            showConnectionSheet = true
+                        } else {
+                            store.connectSelectedMode()
+                        }
+                    } label: {
+                        Image(systemName: store.isConnected ? "checkmark.circle.fill" : "arrow.clockwise.circle.fill")
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundColor(store.isConnected ? JukenTheme.green : JukenTheme.amber)
+                            .padding(.leading, 4)
+                    }
+                }
+
+                Text(store.connectionStage)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(store.isConnected ? JukenTheme.green : JukenTheme.textSecondary)
+                    .lineLimit(1)
+            }
+        }
     }
 
     private var ecuControlDeck: some View {
@@ -252,11 +276,11 @@ struct HomeMenuView: View {
                     Divider().frame(height: 28).background(JukenTheme.border)
                     miniMetric("TPS", "\(store.live.tps)%", JukenTheme.cyan)
                     Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("AFR", String(format: "%.1f", store.live.afr), JukenTheme.afrColor(store.live.afr))
+                    miniMetric("AFR", store.live.afr > 0 ? String(format: "%.1f", store.live.afr) : "--", store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
                     Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("IGN", String(format: "%.1f°", store.live.ignTiming), JukenTheme.purple)
+                    miniMetric("IGN", store.isConnected ? String(format: "%.1f°", store.live.ignTiming) : "--", JukenTheme.purple)
                     Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("EOT", String(format: "%.0f°C", store.live.eot), store.live.eot >= 98 ? JukenTheme.red : JukenTheme.green)
+                    miniMetric("EOT", store.isConnected ? String(format: "%.0f°C", store.live.eot) : "--", store.live.eot >= 98 ? JukenTheme.red : JukenTheme.green)
                 }
             }
         }
@@ -273,46 +297,6 @@ struct HomeMenuView: View {
                 .foregroundColor(color)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var simulatorQuickRig: some View {
-        JukenCard(padding: 10) {
-            VStack(spacing: 8) {
-                HStack {
-                    Label("Rig Uji Bukaan Gas (Simulasi)", systemImage: "dial.high.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(JukenTheme.amber)
-                    Spacer()
-                    Button(store.simDynoActive ? "Stop Dyno" : "Tarikan Dyno") {
-                        store.triggerSimDynoSweep()
-                    }
-                    .font(.system(size: 11, weight: .bold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(store.simDynoActive ? JukenTheme.red.opacity(0.25) : JukenTheme.amber.opacity(0.2))
-                    .foregroundColor(store.simDynoActive ? JukenTheme.red : JukenTheme.amber)
-                    .clipShape(Capsule())
-
-                    Button("Blip Gas") {
-                        store.blipSimThrottle()
-                    }
-                    .font(.system(size: 11, weight: .bold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(JukenTheme.cyan.opacity(0.2))
-                    .foregroundColor(JukenTheme.cyan)
-                    .clipShape(Capsule())
-                }
-                HStack(spacing: 10) {
-                    Text("TPS \(Int(store.simThrottlePct))%")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(JukenTheme.textSecondary)
-                        .frame(width: 66, alignment: .leading)
-                    Slider(value: $store.simThrottlePct, in: 0...100, step: 1)
-                        .tint(JukenTheme.amber)
-                }
-            }
-        }
     }
 
     // MARK: - Grid Menu Khas APK Juken 5+
@@ -339,7 +323,7 @@ struct HomeMenuView: View {
                 )
                 menuTile(
                     title: "DATA LOGGER",
-                    sub: "Rekam · Mode Saku · AFR Map",
+                    sub: "Rekam · MicroSD · AFR Map",
                     badge: store.isRecording ? "MEREKAM" : "\(store.savedLogs.count) Sesi",
                     icon: "waveform.path.ecg.rectangle",
                     accent: store.isRecording ? JukenTheme.red : JukenTheme.cyan,

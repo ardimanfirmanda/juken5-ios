@@ -16,9 +16,6 @@ struct LiveMeterView: View {
                 afrAndTpsCard
                 telemetryGrid
                 recordingBar
-                if store.connectionMode == .simulator {
-                    simControlCard
-                }
             }
             .padding(14)
         }
@@ -197,37 +194,6 @@ struct LiveMeterView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .disabled(!store.isRecording)
-            }
-        }
-    }
-
-    private var simControlCard: some View {
-        JukenCard(padding: 12) {
-            VStack(spacing: 8) {
-                HStack {
-                    Text("SIMULATOR GAS MOTOR")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(JukenTheme.amber)
-                    Spacer()
-                    Toggle("Mesin Hidup", isOn: $store.simEngineOn)
-                        .labelsHidden()
-                        .tint(JukenTheme.green)
-                }
-                Slider(value: $store.simThrottlePct, in: 0...100, step: 1)
-                    .tint(JukenTheme.amber)
-                HStack {
-                    Button(store.simDynoActive ? "Hentikan Dyno" : "Mulai Dyno Pull") {
-                        store.triggerSimDynoSweep()
-                    }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(JukenTheme.amber)
-                    Spacer()
-                    Button("Blip 95%") {
-                        store.blipSimThrottle()
-                    }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(JukenTheme.cyan)
-                }
             }
         }
     }

@@ -42,7 +42,6 @@ final class JukenStreamAssembler {
                 }
             }
 
-            // Cari akhir baris (\r atau \n) atau kemunculan header #B1# / #B2# di tengah aliran
             var lineBreakIdx: Int? = nil
             var binaryHeaderIdx: Int? = nil
             let count = buf.count
@@ -77,7 +76,15 @@ final class JukenStreamAssembler {
             }
             let lineData = Data(buf.prefix(brk))
             buf.removeFirst(consume)
+            if buf.isEmpty {
+                buf.removeAll(keepingCapacity: true)
+            } else if buf.startIndex > 32768 {
+                buf = Data(buf)
+            }
             emitDecodedLine(lineData, onLine: onLine)
+        }
+        if buf.isEmpty {
+            buf.removeAll(keepingCapacity: true)
         }
     }
 
@@ -107,16 +114,23 @@ final class JukenStreamAssembler {
 
 @MainActor
 final class JukenStore: ObservableObject {
-    // Mode & Koneksi
-    @Published var connectionMode: ConnectionMode = .simulator
+    // 3 Mode Koneksi Murni Tanpa Simulasi: Wi-Fi Only, BT Only, atau Keduanya
+    @Published var connectionMode: ConnectionMode
     @Published var wifiUrl: String = UserDefaults.standard.string(forKey: "juken5_ws_url") ?? "ws://192.168.4.1/ws"
-    @Published var isConnected: Bool = false
-    @Published var connectionStage: String = "Siap"
-    @Published var bleStateText: String = "Siap"
-    @Published var discoveredBLE: [DiscoveredBLEDevice] = []
-    @Published var connectedDeviceName: String = "Simulator"
 
-    // Sumber Map (Radio ECU DATA vs FILE DATA seperti APK Juken 5+)
+    @Published var isWifiConnected: Bool = false
+    @Published var isBleConnected: Bool = false
+    @Published var isConnected: Bool = false
+    @Published var activeChannel: ActiveLinkChannel = .none
+
+    @Published var wifiStageText: String = "Belum Terhubung"
+    @Published var bleStageText: String = "Belum Terhubung"
+    @Published var bleStateText: String = "Siap"
+    @Published var connectionStage: String = "Belum Terhubung"
+    @Published var connectedDeviceName: String = "Belum Terhubung"
+    @Published var discoveredBLE: [DiscoveredBLEDevice] = []
+
+    // Sumber Map (Radio ECU DATA vs FILE DATA)
     @Published var activeSource: MapSource = .fileData
     @Published var ecuMap: JukenMapData = JukenPresets.vario125KzrOriginal()
     @Published var fileMap: JukenMapData = JukenPresets.vario125KzrOriginal()
@@ -129,13 +143,10 @@ final class JukenStore: ObservableObject {
     @Published var getMapProgress: Double = 0.0
     @Published var getMapStatusText: String = ""
 
-    // Telemetri Live & Rig Simulasi
+    // Telemetri Live Murni (0 saat belum tersambung ke ESP32/ECU)
     @Published var live: LiveTelemetry = LiveTelemetry()
-    @Published var simEngineOn: Bool = true
-    @Published var simThrottlePct: Double = 0.0
-    @Published var simDynoActive: Bool = false
 
-    // Perekam Data Logger (iPhone & ESP32 Mode Saku)
+    // Perekam Data Logger (iPhone & MicroSD ESP32)
     @Published var isRecording: Bool = false
     @Published var recTitle: String = ""
     @Published var recElapsedMs: Int = 0
@@ -159,17 +170,13 @@ final class JukenStore: ObservableObject {
         activeSource == .fileData
     }
 
+    private let wifi = WiFiWebSocketTransport()
     private let ble = BLETransport()
     private let assembler = JukenStreamAssembler()
-    private var wsSession: URLSession?
-    private var wsTask: URLSessionWebSocketTask?
-    private var wsReceiveTask: Task<Void, Never>?
     private var keepAliveTimer: Timer?
-    private var simTimer: Timer?
-    private var dynoStep: Int = 0
-    private var simRpmFloat: Double = 1480.0
-    private var simEotFloat: Double = 68.0
-    private var simTick: Int = 0
+
+    private var wifiPeerLabel: String = "ESP32 Wi-Fi"
+    private var blePeerLabel: String = "Juken5-iOS"
 
     private var traceSeq: Int = 1
     private var packetCounter: Int = 0
@@ -184,11 +191,18 @@ final class JukenStore: ObservableObject {
     private var pendingEspDownload: (id: String, title: String, startedAt: Date, limiter: Int, ecuModel: String, samples: [LogSample], markers: [LogMarker])? = nil
 
     init() {
+        let savedModeRaw = UserDefaults.standard.string(forKey: "juken5_conn_mode_v3") ?? ConnectionMode.both.rawValue
+        self.connectionMode = ConnectionMode(rawValue: savedModeRaw) ?? .both
+
+        setupWiFiCallbacks()
         setupBLECallbacks()
-        ensureDefaultFilesAndLogs()
+        ensureDefaultMapPresets()
         reloadSavedMapFiles()
         reloadSavedLogs()
-        connectSimulator()
+        refreshSummaryStrings()
+
+        // Mulai pemindaian otomatis sesuai mode pilihan tanpa pernah masuk simulasi palsu
+        connectSelectedMode(silentToast: true)
     }
 
     // MARK: - Toast
@@ -235,7 +249,177 @@ final class JukenStore: ObservableObject {
         showToast("Preset Vario 125 KZR 59mm (Usulan Safe) dimuat ke FILE DATA")
     }
 
-    // MARK: - Koneksi BLE / Wi-Fi / Simulator
+    // MARK: - 3 Mode Koneksi: Wi-Fi Only / BT Only / Keduanya
+
+    func selectConnectionMode(_ mode: ConnectionMode) {
+        connectionMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "juken5_conn_mode_v3")
+
+        if !mode.usesWiFi {
+            wifi.disconnect()
+            isWifiConnected = false
+            wifiStageText = "Nonaktif (Mode BT Only)"
+        } else if !isWifiConnected {
+            wifiStageText = "Siap menyambung Wi-Fi..."
+        }
+
+        if !mode.usesBT {
+            ble.disconnect()
+            isBleConnected = false
+            bleStageText = "Nonaktif (Mode Wi-Fi Only)"
+        } else if !isBleConnected {
+            bleStageText = "Siap memindai BT BLE..."
+        }
+
+        recomputeActiveChannel(triggerHandshakeIfNeeded: true)
+        connectSelectedMode(silentToast: false)
+    }
+
+    func connectSelectedMode(urlText: String? = nil, silentToast: Bool = false) {
+        if let u = urlText?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty {
+            wifiUrl = u
+            UserDefaults.standard.set(u, forKey: "juken5_ws_url")
+        }
+
+        if connectionMode.usesWiFi && !isWifiConnected {
+            wifiStageText = "Menghubungi \(wifiUrl)..."
+            wifi.connect(urlString: wifiUrl)
+        }
+
+        if connectionMode.usesBT && !isBleConnected {
+            bleStageText = "Mencari ESP32 Juken5-iOS..."
+            ble.startScan(autoConnectJuken: true)
+        }
+
+        refreshSummaryStrings()
+        if !silentToast {
+            showToast("Menghubungkan dalam mode \(connectionMode.rawValue)...")
+        }
+    }
+
+    func connectWiFiNow(urlText: String? = nil) {
+        if !connectionMode.usesWiFi {
+            connectionMode = .wifiOnly
+            UserDefaults.standard.set(ConnectionMode.wifiOnly.rawValue, forKey: "juken5_conn_mode_v3")
+            ble.disconnect()
+            isBleConnected = false
+            bleStageText = "Nonaktif (Mode Wi-Fi Only)"
+        }
+        if let u = urlText?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty {
+            wifiUrl = u
+            UserDefaults.standard.set(u, forKey: "juken5_ws_url")
+        }
+        wifi.disconnect()
+        isWifiConnected = false
+        recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        wifiStageText = "Menghubungi \(wifiUrl)..."
+        refreshSummaryStrings()
+        wifi.connect(urlString: wifiUrl)
+    }
+
+    func scanBLE(allDevices: Bool = false) {
+        if !connectionMode.usesBT {
+            selectConnectionMode(.btOnly)
+            return
+        }
+        bleStageText = allDevices ? "Memindai semua BLE sekitar..." : "Mencari Juken5-iOS..."
+        refreshSummaryStrings()
+        if allDevices {
+            ble.scanAllNearby()
+        } else {
+            ble.startScan(autoConnectJuken: true)
+        }
+    }
+
+    func connectBLEDevice(_ dev: DiscoveredBLEDevice) {
+        if !connectionMode.usesBT {
+            connectionMode = .btOnly
+            UserDefaults.standard.set(ConnectionMode.btOnly.rawValue, forKey: "juken5_conn_mode_v3")
+            wifi.disconnect()
+            isWifiConnected = false
+            wifiStageText = "Nonaktif (Mode BT Only)"
+        }
+        ble.disconnect()
+        isBleConnected = false
+        recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        bleStageText = "Menyambung ke \(dev.name)..."
+        refreshSummaryStrings()
+        ble.connect(deviceID: dev.id)
+    }
+
+    func disconnectAll() {
+        stopKeepAlive()
+        wifi.disconnect()
+        ble.disconnect()
+        isWifiConnected = false
+        isBleConnected = false
+        wifiStageText = "Diputus manual"
+        bleStageText = "Diputus manual"
+        recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        showToast("Koneksi ke ESP32 diputuskan")
+    }
+
+    private func setupWiFiCallbacks() {
+        wifi.onStageChange = { [weak self] stage in
+            Task { @MainActor in
+                guard let self, self.connectionMode.usesWiFi else { return }
+                self.wifiStageText = stage
+                self.refreshSummaryStrings()
+            }
+        }
+        wifi.onConnected = { [weak self] name in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.connectionMode.usesWiFi else {
+                    self.wifi.disconnect()
+                    return
+                }
+                self.isWifiConnected = true
+                self.wifiPeerLabel = name
+                self.wifiStageText = "Terhubung (\(name))"
+                self.showToast("Wi-Fi ESP32 Terhubung!")
+                self.recomputeActiveChannel(triggerHandshakeIfNeeded: true)
+            }
+        }
+        wifi.onDisconnected = { [weak self] reason in
+            Task { @MainActor in
+                guard let self else { return }
+                let wasActive = (self.activeChannel == .wifi)
+                self.isWifiConnected = false
+                if self.connectionMode.usesWiFi {
+                    self.wifiStageText = reason
+                }
+                self.recomputeActiveChannel(triggerHandshakeIfNeeded: true)
+                if wasActive && self.activeChannel == .ble {
+                    self.showToast("Wi-Fi putus — otomatis beralih ke BT BLE")
+                }
+            }
+        }
+        wifi.onReceiveText = { [weak self] text in
+            Task { @MainActor in
+                guard let self, self.connectionMode.usesWiFi, self.activeChannel == .wifi else { return }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("@ESP:") {
+                    for line in trimmed.components(separatedBy: .newlines) {
+                        let clean = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if clean.hasPrefix("@ESP:") {
+                            self.handleEspControlLine(clean)
+                        } else if !clean.isEmpty, let d = (clean + "\r\n").data(using: .utf8) {
+                            self.feedIncomingBytes(d)
+                        }
+                    }
+                } else if let d = text.data(using: .utf8) {
+                    self.feedIncomingBytes(d)
+                }
+            }
+        }
+        wifi.onReceiveData = { [weak self] data in
+            Task { @MainActor in
+                guard let self, self.connectionMode.usesWiFi, self.activeChannel == .wifi else { return }
+                self.feedIncomingBytes(data)
+            }
+        }
+    }
 
     private func setupBLECallbacks() {
         ble.onStateChange = { [weak self] state in
@@ -243,11 +427,15 @@ final class JukenStore: ObservableObject {
                 guard let self else { return }
                 switch state {
                 case .poweredOn: self.bleStateText = "Bluetooth Aktif"
-                case .poweredOff: self.bleStateText = "Bluetooth Mati"
+                case .poweredOff: self.bleStateText = "Bluetooth iPhone Mati"
                 case .unauthorized: self.bleStateText = "Izin Bluetooth Ditolak"
                 case .unsupported: self.bleStateText = "BLE Tidak Didukung"
                 default: self.bleStateText = "Menyiapkan BLE..."
                 }
+                if self.connectionMode.usesBT && !self.isBleConnected && state != .poweredOn {
+                    self.bleStageText = self.bleStateText
+                }
+                self.refreshSummaryStrings()
             }
         }
         ble.onDevicesUpdated = { [weak self] list in
@@ -258,161 +446,130 @@ final class JukenStore: ObservableObject {
         ble.onConnected = { [weak self] name in
             Task { @MainActor in
                 guard let self else { return }
-                self.connectionMode = .ble
-                self.isConnected = true
-                self.connectedDeviceName = name
-                self.connectionStage = "BLE Terhubung (\(name))"
-                self.showToast("Terhubung ke \(name) via Bluetooth BLE")
-                await self.initialHandshakeAndLive()
+                guard self.connectionMode.usesBT else {
+                    self.ble.disconnect()
+                    return
+                }
+                self.isBleConnected = true
+                self.blePeerLabel = name
+                self.bleStageText = "Terhubung (\(name))"
+                if !self.isWifiConnected {
+                    self.showToast("Terhubung ke \(name) via Bluetooth BLE")
+                }
+                self.recomputeActiveChannel(triggerHandshakeIfNeeded: true)
             }
         }
         ble.onDisconnected = { [weak self] reason in
             Task { @MainActor in
                 guard let self else { return }
-                if self.connectionMode == .ble {
-                    self.isConnected = false
-                    self.stopKeepAlive()
-                    self.connectionStage = reason ?? "BLE Terputus"
-                    self.failAllWaiters(reason ?? "Koneksi BLE terputus")
+                self.isBleConnected = false
+                if self.connectionMode.usesBT {
+                    self.bleStageText = reason ?? "BT BLE Terputus"
                 }
+                self.recomputeActiveChannel(triggerHandshakeIfNeeded: true)
             }
         }
         ble.onReceiveData = { [weak self] data in
             Task { @MainActor in
-                self?.feedIncomingBytes(data)
+                guard let self, self.connectionMode.usesBT, self.activeChannel == .ble else { return }
+                self.feedIncomingBytes(data)
             }
         }
     }
 
-    func scanBLE(allDevices: Bool = false) {
-        if allDevices {
-            ble.scanAllNearby()
-        } else {
-            ble.startScan(autoConnectJuken: true)
+    private func recomputeActiveChannel(triggerHandshakeIfNeeded: Bool) {
+        let prev = activeChannel
+        let next: ActiveLinkChannel
+
+        switch connectionMode {
+        case .wifiOnly:
+            next = isWifiConnected ? .wifi : .none
+        case .btOnly:
+            next = isBleConnected ? .ble : .none
+        case .both:
+            if isWifiConnected && isBleConnected {
+                // Jangan memutus GET MAP / unduhan log yang sedang berjalan di tengah jalan
+                if prev == .ble && (isGettingMap || downloadingEspId != nil) {
+                    next = .ble
+                } else {
+                    next = .wifi
+                }
+            } else if isWifiConnected {
+                next = .wifi
+            } else if isBleConnected {
+                next = .ble
+            } else {
+                next = .none
+            }
         }
-    }
 
-    func connectBLEDevice(_ dev: DiscoveredBLEDevice) {
-        teardownCurrentConnection()
-        connectionMode = .ble
-        connectionStage = "Menyambung ke \(dev.name)..."
-        ble.connect(deviceID: dev.id)
-    }
+        let channelChanged = (prev != next)
+        activeChannel = next
+        isConnected = (next != .none)
 
-    func connectBLEAuto() {
-        teardownCurrentConnection()
-        connectionMode = .ble
-        connectionStage = "Mencari ESP32 Juken5-iOS..."
-        ble.startScan(autoConnectJuken: true)
-    }
-
-    func connectWiFi(urlText: String? = nil) async {
-        teardownCurrentConnection()
-        connectionMode = .wifi
-        if let u = urlText?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty {
-            wifiUrl = u
-            UserDefaults.standard.set(u, forKey: "juken5_ws_url")
+        if channelChanged {
+            assembler.reset()
         }
-        guard let url = URL(string: wifiUrl) else {
-            connectionStage = "URL WebSocket tidak valid"
-            showToast("URL WebSocket tidak valid")
+
+        if next == .none {
+            stopKeepAlive()
+            resetLiveTelemetry()
+            if channelChanged {
+                failAllWaiters("Koneksi terputus")
+            }
+            refreshSummaryStrings()
             return
         }
-        connectionStage = "Menyambung Wi-Fi \(wifiUrl)..."
-        let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 5
-        cfg.waitsForConnectivity = false
-        let session = URLSession(configuration: cfg)
-        wsSession = session
-        let task = session.webSocketTask(with: url)
-        task.maximumMessageSize = 1_048_576
-        wsTask = task
-        task.resume()
 
-        // Uji koneksi dengan ping awal
-        do {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                task.sendPing { err in
-                    if let err { cont.resume(throwing: err) }
-                    else { cont.resume() }
-                }
-            }
-            isConnected = true
-            connectedDeviceName = "ESP32 Wi-Fi"
-            connectionStage = "Wi-Fi Terhubung"
-            startWebSocketReceiveLoop(task)
-            showToast("Terhubung ke ESP32 via Wi-Fi")
-            await initialHandshakeAndLive()
-        } catch {
-            isConnected = false
-            wsTask?.cancel()
-            wsTask = nil
-            wsSession?.invalidateAndCancel()
-            wsSession = nil
-            connectionStage = "Gagal konek Wi-Fi ESP32"
-            showToast("Pastikan iPhone tersambung ke Wi-Fi Juken5-Logger")
-        }
-    }
-
-    private func startWebSocketReceiveLoop(_ task: URLSessionWebSocketTask) {
-        wsReceiveTask?.cancel()
-        wsReceiveTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                do {
-                    let msg = try await task.receive()
-                    guard let self else { return }
-                    switch msg {
-                    case .data(let d):
-                        self.feedIncomingBytes(d)
-                    case .string(let str):
-                        if str.hasPrefix("@ESP:") {
-                            self.handleEspControlLine(str.trimmingCharacters(in: .whitespacesAndNewlines))
-                        } else if let d = str.data(using: .utf8) {
-                            self.feedIncomingBytes(d)
-                        }
-                    @unknown default:
-                        break
-                    }
-                } catch {
-                    if let self, self.connectionMode == .wifi {
-                        self.isConnected = false
-                        self.stopKeepAlive()
-                        self.connectionStage = "Wi-Fi ESP32 Terputus"
-                        self.failAllWaiters("Wi-Fi terputus")
-                    }
-                    break
-                }
+        refreshSummaryStrings()
+        if channelChanged && triggerHandshakeIfNeeded {
+            Task { @MainActor in
+                await self.initialHandshakeAndLive()
             }
         }
     }
 
-    func connectSimulator() {
-        teardownCurrentConnection()
-        connectionMode = .simulator
-        isConnected = true
-        connectedDeviceName = "Simulator KZR 59mm"
-        ecuMap = JukenPresets.vario125KzrOriginal()
-        hasLoadedEcuMap = true
-        crcVerified = true
-        connectionStage = "Simulasi Aktif · LiveFast"
-        espStatus = EspPocketStatus(recording: false, autoRecordOnEngine: true, currentSamples: 0, currentDurationMs: 0, freeKb: 1320, usedKb: 88, ecuConnected: true, demoMode: false, ecuBaud: 115200)
-        startSimulatorLoop()
+    private func resetLiveTelemetry() {
+        live = LiveTelemetry()
+        espStatus.ecuConnected = false
+        espStatus.demoMode = false
     }
 
-    func teardownCurrentConnection() {
-        stopKeepAlive()
-        simTimer?.invalidate()
-        simTimer = nil
-        wsReceiveTask?.cancel()
-        wsReceiveTask = nil
-        wsTask?.cancel(with: .goingAway, reason: nil)
-        wsTask = nil
-        wsSession?.invalidateAndCancel()
-        wsSession = nil
-        ble.disconnect()
-        assembler.reset()
-        isConnected = false
-        failAllWaiters("Koneksi direset")
+    private func refreshSummaryStrings() {
+        switch activeChannel {
+        case .wifi:
+            if connectionMode == .both && isBleConnected {
+                connectedDeviceName = "Wi-Fi + BT (Utama: Wi-Fi)"
+            } else {
+                connectedDeviceName = wifiPeerLabel
+            }
+        case .ble:
+            connectedDeviceName = blePeerLabel
+        case .none:
+            connectedDeviceName = "Belum Terhubung"
+        }
+
+        if !isConnected {
+            switch connectionMode {
+            case .wifiOnly:
+                connectionStage = wifiStageText
+            case .btOnly:
+                connectionStage = bleStageText
+            case .both:
+                connectionStage = "Wi-Fi: \(wifiStageText) · BT: \(bleStageText)"
+            }
+        } else if !isGettingMap {
+            let linkTag = (connectionMode == .both && isWifiConnected && isBleConnected)
+                ? "Wi-Fi+BT"
+                : activeChannel.rawValue
+            if espStatus.ecuConnected {
+                connectionStage = "\(linkTag) · ECU Aktif (\(espStatus.ecuBaud) bps)"
+            } else if espStatus.demoMode {
+                connectionStage = "\(linkTag) · Bench Demo ESP32"
+            } else {
+                connectionStage = "\(linkTag) Terhubung · Menunggu Soket ECU"
+            }
+        }
     }
 
     // MARK: - Pengiriman Perintah & Handshake GET MAP (100% Read-Only)
@@ -420,26 +577,25 @@ final class JukenStore: ObservableObject {
     func sendCommand(_ cmd: String, log: Bool = true) {
         let clean = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, isConnected else { return }
-        if log { appendTrace(dir: "TX", summary: clean) }
-        let wire = (clean + "\r\n").data(using: .utf8) ?? Data()
+        if log { appendTrace(dir: "TX", summary: "[\(activeChannel.rawValue)] \(clean)") }
+        guard let wire = (clean + "\r\n").data(using: .utf8) else { return }
 
-        switch connectionMode {
+        switch activeChannel {
+        case .wifi:
+            wifi.send(wire, opcode: 0x02)
         case .ble:
             ble.send(wire)
-        case .wifi:
-            wsTask?.send(.data(wire)) { _ in }
-        case .simulator:
-            handleSimulatorCommand(clean)
+        case .none:
+            break
         }
     }
 
     private func initialHandshakeAndLive() async {
-        // Sinkronkan waktu, status ESP32, dan daftar log Mode Saku seketika tanpa menunggu ECU
+        guard isConnected else { return }
         sendCommand("@ESP:TIME;\(Int64(Date().timeIntervalSince1970 * 1000))", log: false)
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
 
-        // Coba sapa ECU (atau Mode Demo ESP32); jika kontak motor OFF, langsung lepas ke mode standby/scan
         sendCommand("1616")
         let gotGreeting = (try? await waitForToken("9616", timeoutSec: 1.5)) != nil
         if gotGreeting {
@@ -453,7 +609,7 @@ final class JukenStore: ObservableObject {
     /// Membaca seluruh Map (#B1# Kalibrasi/Kurva + #B2# 5 Tabel 21x61) dari ECU secara Read-Only.
     func performGetMap() async {
         guard isConnected else {
-            showToast("Sambungkan Bluetooth BLE / Wi-Fi dulu sebelum GET MAP")
+            showToast("Sambungkan ESP32 dulu (Wi-Fi / BT) sebelum GET MAP")
             return
         }
         guard !isGettingMap else { return }
@@ -463,27 +619,11 @@ final class JukenStore: ObservableObject {
         getMapStatusText = "Menghentikan stream live (160B)..."
         stopKeepAlive()
 
-        if connectionMode == .simulator {
-            for step in 1...8 {
-                try? await Task.sleep(nanoseconds: 65_000_000)
-                getMapProgress = Double(step) / 8.0
-                getMapStatusText = step < 4 ? "Membaca Kalibrasi #B1#..." : "Membaca 5 Tabel #B2# (10.2 KB)..."
-            }
-            JukenBinaryCodec.refreshCRCs(&ecuMap)
-            hasLoadedEcuMap = true
-            crcVerified = true
-            activeSource = .ecuData
-            isGettingMap = false
-            getMapStatusText = "GET MAP Selesai"
-            showToast("GET MAP Berhasil (Simulasi ECU)")
-            return
-        }
-
         defer {
             isGettingMap = false
-            // Selalu kirim 160A agar ESP32 kembali ke mode stream & mereset masa tunggu transfer
             sendCommand("160A")
             startKeepAlive()
+            recomputeActiveChannel(triggerHandshakeIfNeeded: false)
         }
 
         do {
@@ -501,7 +641,7 @@ final class JukenStore: ObservableObject {
                 throw NSError(
                     domain: "JukenNoEcu",
                     code: -3,
-                    userInfo: [NSLocalizedDescriptionKey: "ECU belum merespon — pastikan kontak motor ON (atau nyalakan Mode Demo ESP32)"]
+                    userInfo: [NSLocalizedDescriptionKey: "ECU belum merespon — pastikan kontak motor ON"]
                 )
             }
 
@@ -513,7 +653,7 @@ final class JukenStore: ObservableObject {
             getMapProgress = 0.30
             getMapStatusText = "Membaca Blok #B2# (Base, Koreksi, Ign, Inj)..."
             sendCommand("1502;1")
-            try await waitForToken("B2", timeoutSec: 15.0)
+            try await waitForToken("B2", timeoutSec: 16.0)
 
             getMapProgress = 0.95
             getMapStatusText = "Verifikasi CRC32 (1500)..."
@@ -535,7 +675,7 @@ final class JukenStore: ObservableObject {
 
     private func startKeepAlive() {
         stopKeepAlive()
-        guard connectionMode != .simulator else { return }
+        guard isConnected else { return }
         keepAliveTickCount = 0
         keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 4.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -694,7 +834,7 @@ final class JukenStore: ObservableObject {
         live.sensors["pump"] = decode2Bit(b2, actuator: true)
     }
 
-    // MARK: - Protokol ESP32 Mode Saku (@ESP:*)
+    // MARK: - Protokol ESP32 MicroSD Logger (@ESP:*)
 
     private func handleEspControlLine(_ raw: String) {
         let body = String(raw.dropFirst(5))
@@ -709,6 +849,9 @@ final class JukenStore: ObservableObject {
                 let ecuLocked = f.count > 6 ? (f[6] == "1") : espStatus.ecuConnected
                 let isDemo = f.count > 7 ? (f[7] == "1") : espStatus.demoMode
                 let baud = f.count > 8 ? (Int(f[8]) ?? espStatus.ecuBaud) : espStatus.ecuBaud
+                let radio = f.count > 9 ? f[9] : espStatus.radioMode
+                let bleConn = f.count > 10 ? (f[10] == "1") : espStatus.bleConnected
+                let hc05Conn = f.count > 11 ? (f[11] == "1") : espStatus.hc05Connected
                 espStatus = EspPocketStatus(
                     recording: f[0] == "1",
                     autoRecordOnEngine: f[1] == "1",
@@ -718,18 +861,16 @@ final class JukenStore: ObservableObject {
                     usedKb: Int(f[5]) ?? 0,
                     ecuConnected: ecuLocked,
                     demoMode: isDemo,
-                    ecuBaud: baud
+                    ecuBaud: baud,
+                    radioMode: radio,
+                    bleConnected: bleConn,
+                    hc05Connected: hc05Conn
                 )
-                if connectionMode != .simulator && isConnected && !isGettingMap {
-                    if ecuLocked {
-                        connectionStage = "ECU Terkunci · \(baud) bps"
-                    } else if isDemo {
-                        connectionStage = "ESP32 Mode Demo Aktif"
-                    } else {
-                        connectionStage = "ESP32 Siap · Menunggu Soket ECU"
-                    }
-                }
+                refreshSummaryStrings()
             }
+        case "RADIO":
+            espStatus.radioMode = arg.trimmingCharacters(in: .whitespacesAndNewlines)
+            showToast("Mode Radio ESP32 -> \(espStatus.radioMode)")
         case "LIST_BEGIN":
             pendingEspList = []
         case "LIST_ITEM":
@@ -797,8 +938,8 @@ final class JukenStore: ObservableObject {
                 let session = buildLogSession(
                     id: "esp_\(id)_\(Int(Date().timeIntervalSince1970))",
                     title: cur.title,
-                    notes: "Diunduh dari memori internal ESP32 (Mode Saku)",
-                    source: "ESP32",
+                    notes: "Diunduh dari kartu MicroSD ESP32",
+                    source: "MicroSD ESP32",
                     ecuModel: cur.ecuModel,
                     limiterRpm: cur.limiter,
                     startedAt: cur.startedAt,
@@ -806,7 +947,8 @@ final class JukenStore: ObservableObject {
                     markers: cur.markers
                 )
                 saveLogSession(session)
-                showToast("Log ESP32 \"\(session.title)\" tersimpan di iPhone")
+                showToast("Log MicroSD \"\(session.title)\" tersimpan di iPhone")
+                recomputeActiveChannel(triggerHandshakeIfNeeded: false)
             }
         case "ERR":
             downloadingEspId = nil
@@ -818,17 +960,31 @@ final class JukenStore: ObservableObject {
     }
 
     func refreshEspBlackbox() {
+        guard isConnected else {
+            showToast("Sambungkan ke ESP32 terlebih dahulu")
+            return
+        }
         sendCommand("@ESP:TIME;\(Int64(Date().timeIntervalSince1970 * 1000))", log: false)
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
     }
 
+    func setEspHardwareRadioMode(_ modeCode: String) {
+        guard isConnected else {
+            showToast("Sambungkan ke ESP32 terlebih dahulu")
+            return
+        }
+        sendCommand("@ESP:RADIO;\(modeCode)", log: true)
+    }
+
     func pullEspLog(_ id: String) {
+        guard isConnected else { return }
         downloadingEspId = id
         sendCommand("@ESP:GET;\(id)", log: false)
     }
 
     func deleteEspLog(_ id: String) {
+        guard isConnected else { return }
         sendCommand("@ESP:DEL;\(id)", log: false)
     }
 
@@ -837,123 +993,21 @@ final class JukenStore: ObservableObject {
         sendCommand("@ESP:AUTO_REC;\(enabled ? 1 : 0)", log: false)
     }
 
-    func toggleEspDemoMode() {
-        guard connectionMode != .simulator, isConnected else {
-            showToast("Sambungkan BLE / Wi-Fi ke ESP32 terlebih dahulu")
-            return
-        }
-        sendCommand("@ESP:DEMO;TOGGLE", log: false)
-    }
-
     func startEspPocketRecording() {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
-        sendCommand("@ESP:REC_START;Log Saku \(df.string(from: Date()))", log: false)
+        sendCommand("@ESP:REC_START;Log SD \(df.string(from: Date()))", log: false)
         sendCommand("@ESP:STATUS", log: false)
     }
 
     func markEspPocketRecording() {
         sendCommand("@ESP:REC_MARK;Tanda HP", log: false)
-        showToast("Tanda dikirim ke memori Mode Saku ESP32")
+        showToast("Tanda dikirim ke MicroSD ESP32")
     }
 
     func stopEspPocketRecording() {
         sendCommand("@ESP:REC_STOP", log: false)
         sendCommand("@ESP:STATUS", log: false)
-    }
-
-    // MARK: - Simulator Fisika Motor (Vario 125 KZR 59mm CVT)
-
-    private func startSimulatorLoop() {
-        simTimer?.invalidate()
-        simTimer = Timer.scheduledTimer(withTimeInterval: 0.065, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.stepSimulator()
-            }
-        }
-    }
-
-    private func stepSimulator() {
-        guard connectionMode == .simulator else { return }
-        simTick += 1
-        if simDynoActive {
-            dynoStep += 1
-            if dynoStep <= 15 { simThrottlePct = Double(dynoStep) * 5.0 }
-            else if dynoStep <= 45 { simThrottlePct = 80.0 }
-            else if dynoStep <= 85 { simThrottlePct = 100.0 }
-            else if dynoStep <= 105 { simThrottlePct = 0.0 }
-            else { simDynoActive = false; dynoStep = 0 }
-        }
-
-        let tps = simEngineOn ? Int(simThrottlePct.rounded()) : 0
-        if !simEngineOn {
-            simRpmFloat = max(0.0, simRpmFloat * 0.80)
-            if simRpmFloat < 90 { simRpmFloat = 0 }
-            simEotFloat = max(31.0, simEotFloat - 0.01)
-        } else {
-            let targetRpm = 1480.0 + pow(Double(tps) / 100.0, 0.76) * Double(currentMap.limiterRpm - 1400) + sin(Double(simTick) * 0.4) * 28.0
-            simRpmFloat += (targetRpm - simRpmFloat) * 0.16
-            if Int(simRpmFloat) >= currentMap.limiterRpm {
-                simRpmFloat = Double(currentMap.limiterRpm - (simTick % 2 == 0 ? 160 : 30))
-            }
-            let targetEot = 68.5 + (simRpmFloat / 12000.0) * 9.5 // Bypass thermostat ~68-78 °C
-            simEotFloat += (targetEot - simEotFloat) * 0.008
-        }
-
-        let rpm = max(0, Int(simRpmFloat.rounded()))
-        let row = JukenAxes.nearestTpsRow(tps)
-        let col = JukenAxes.nearestRpmCol(max(1000, rpm))
-        let tempIdx = JukenAxes.nearestTempIdx(simEotFloat)
-        let mapRef = currentMap
-
-        let ignWarm = mapRef.ignWarmUpDeg[tempIdx]
-        let fuelWarm = mapRef.fuelWarmUpMs[tempIdx]
-        let ign = simEngineOn ? mapRef.cellValue(kind: .ignitionTiming, row: row, col: col) + ignWarm : 0.0
-        let effPw = simEngineOn ? mapRef.cellValue(kind: .effectivePulse, row: row, col: col) + fuelWarm : 0.0
-        let corr = Double(mapRef.fuelCorrection[mapRef.index(row: row, col: col)])
-        let baseAfr = (14.4 - (Double(tps) / 100.0) * 1.45) / (1.0 + corr / 100.0 * 0.35)
-        let afr = simEngineOn ? max(10.5, min(18.0, baseAfr + sin(Double(simTick) * 0.33) * 0.07)) : 14.7
-
-        live.tps = tps
-        live.rpm = rpm
-        live.vBat = simEngineOn ? 13.9 + min(0.3, Double(rpm) / 36000.0) : 12.6
-        live.eot = (simEotFloat * 10.0).rounded() / 10.0
-        live.iat = 30.5
-        live.afr = (afr * 10.0).rounded() / 10.0
-        live.ignTiming = (ign * 10.0).rounded() / 10.0
-        live.injPulseMs = (effPw * 100.0).rounded() / 100.0
-        live.packetHz = 15
-        let actState: SensorHealth = simEngineOn ? .ok : .engineOff
-        live.sensors["coil"] = actState
-        live.sensors["injector"] = actState
-        live.sensors["pump"] = actState
-
-        captureLogSampleIfActive()
-    }
-
-    private func handleSimulatorCommand(_ cmd: String) {
-        if cmd == "1616" {
-            appendTrace(dir: "RX", summary: "b800;1;4.21;0;JUKEN 5++ VARIO 125 KZR")
-            appendTrace(dir: "RX", summary: "9616")
-            resolveWaiter("9616")
-        }
-    }
-
-    func triggerSimDynoSweep() {
-        guard connectionMode == .simulator else { return }
-        simEngineOn = true
-        dynoStep = 0
-        simDynoActive.toggle()
-    }
-
-    func blipSimThrottle() {
-        guard connectionMode == .simulator else { return }
-        simEngineOn = true
-        simThrottlePct = 95
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 750_000_000)
-            if !self.simDynoActive { self.simThrottlePct = 0 }
-        }
     }
 
     // MARK: - Perekam Data Logger iPhone
@@ -967,6 +1021,10 @@ final class JukenStore: ObservableObject {
     }
 
     func startRecording(customTitle: String? = nil) {
+        guard isConnected else {
+            showToast("Sambungkan ke ESP32 dulu sebelum merekam")
+            return
+        }
         guard !isRecording else { return }
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
@@ -978,9 +1036,7 @@ final class JukenStore: ObservableObject {
         recSampleCount = 0
         isRecording = true
         captureLogSampleIfActive()
-        if connectionMode != .simulator && isConnected {
-            sendCommand("@ESP:REC_START;\(recTitle)", log: false)
-        }
+        sendCommand("@ESP:REC_START;\(recTitle)", log: false)
         showToast("Merekam data telemetri...")
     }
 
@@ -989,7 +1045,7 @@ final class JukenStore: ObservableObject {
         let ms = max(0, Int(Date().timeIntervalSince(recStartDate) * 1000.0))
         let text = label.isEmpty ? "Tanda #\(recMarkersBuf.count + 1)" : label
         recMarkersBuf.append(LogMarker(tMs: ms, label: text, rpm: live.rpm, tps: live.tps, afr: live.afr))
-        if connectionMode != .simulator && isConnected {
+        if isConnected {
             sendCommand("@ESP:REC_MARK;\(text)", log: false)
         }
         showToast("Tanda ditambahkan pada \(live.rpm) RPM")
@@ -998,7 +1054,7 @@ final class JukenStore: ObservableObject {
     func stopRecordingAndSave() {
         guard isRecording else { return }
         isRecording = false
-        if connectionMode != .simulator && isConnected {
+        if isConnected {
             sendCommand("@ESP:REC_STOP", log: false)
         }
         guard recSamplesBuf.count >= 2 else {
@@ -1009,7 +1065,7 @@ final class JukenStore: ObservableObject {
             id: "ios_\(Int(Date().timeIntervalSince1970))",
             title: recTitle,
             notes: "Direkam langsung di aplikasi Juken 5+ iPhone",
-            source: connectionMode.rawValue,
+            source: "\(connectionMode.rawValue) (\(activeChannel.rawValue))",
             ecuModel: currentMap.ecuModelName,
             limiterRpm: currentMap.limiterRpm,
             startedAt: recStartDate,
@@ -1075,40 +1131,19 @@ final class JukenStore: ObservableObject {
         return dir
     }
 
-    private func ensureDefaultFilesAndLogs() {
-        let seededKey = "juken5_native_seeded_v1"
+    private func ensureDefaultMapPresets() {
+        let seededKey = "juken5_presets_seeded_v3"
         guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
         UserDefaults.standard.set(true, forKey: seededKey)
 
         saveMapToDisk(JukenPresets.vario125KzrOriginal(), fileName: "Vario125_KZR_59mm_Asli")
         saveMapToDisk(JukenPresets.vario125KzrRecommendedSafe(), fileName: "Vario125_KZR_59mm_UsulanSafe")
 
-        // Buat 1 contoh log dyno pull agar halaman AFR History langsung bisa dicoba
-        var demoSamples: [LogSample] = []
-        let mapRef = JukenPresets.vario125KzrOriginal()
-        for step in 0...160 {
-            let ms = step * 100
-            let tps = step < 20 ? 0 : (step < 55 ? Int(Double(step - 20) * 2.5) : (step < 125 ? 100 : 0))
-            let rpm = step < 20 ? 1520 : (step < 125 ? min(11100, 1800 + (step - 20) * 92) : max(1600, 11000 - (step - 125) * 260))
-            let r = JukenAxes.nearestTpsRow(tps)
-            let c = JukenAxes.nearestRpmCol(rpm)
-            let ign = mapRef.cellValue(kind: .ignitionTiming, row: r, col: c)
-            let pw = mapRef.cellValue(kind: .effectivePulse, row: r, col: c)
-            let afr = tps > 70 ? 12.9 : (tps == 0 && rpm > 4000 ? 16.2 : 14.3)
-            demoSamples.append(LogSample(tMs: ms, rpm: rpm, tps: tps, afr: afr, ign: ign, inj: pw, eot: 71.5, iat: 30.2, vBat: 14.0))
+        // Hapus contoh log simulasi lama bila masih tersisa dari versi sebelumnya
+        let oldDemoLog = logsDir.appendingPathComponent("demo_dyno_kzr59.j5log")
+        if FileManager.default.fileExists(atPath: oldDemoLog.path) {
+            try? FileManager.default.removeItem(at: oldDemoLog)
         }
-        let demoSession = buildLogSession(
-            id: "demo_dyno_kzr59",
-            title: "Contoh Tarikan Vario 125 59mm (Simulasi)",
-            notes: "Contoh sesi untuk menguji Grafik & AFR History Heatmap",
-            source: "Simulasi",
-            ecuModel: mapRef.ecuModelName,
-            limiterRpm: mapRef.limiterRpm,
-            startedAt: Date().addingTimeInterval(-600),
-            samples: demoSamples,
-            markers: [LogMarker(tMs: 8500, label: "WOT Puncak Torsi", rpm: 7800, tps: 100, afr: 12.9)]
-        )
-        saveLogSession(demoSession)
     }
 
     func reloadSavedMapFiles() {

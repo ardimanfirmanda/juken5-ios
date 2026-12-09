@@ -5,6 +5,7 @@ struct DiscoveredBLEDevice: Identifiable, Equatable {
     let id: UUID
     var name: String
     var rssi: Int
+    var hasNusService: Bool
 }
 
 final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
@@ -24,6 +25,7 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var connectedPeripheral: CBPeripheral?
     private var rxChar: CBCharacteristic?
     private var autoConnectPreferred = false
+    private var scanAllMode = false
 
     private func ensureCentral() -> CBCentralManager {
         if let c = central { return c }
@@ -38,21 +40,31 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     func startScan(autoConnectJuken: Bool) {
         autoConnectPreferred = autoConnectJuken
+        scanAllMode = false
         let c = ensureCentral()
         if c.state == .poweredOn {
             devices.removeAll()
             onDevicesUpdated?([])
-            c.scanForPeripherals(withServices: [Self.nusServiceUUID], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            // AllowDuplicatesKey=true penting agar paket ADV_IND (UUID NUS) & SCAN_RSP (Nama Juken5-iOS)
+            // keduanya diterima oleh CoreBluetooth tanpa terlewat.
+            c.scanForPeripherals(
+                withServices: [Self.nusServiceUUID],
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+            )
         }
     }
 
     func scanAllNearby() {
         autoConnectPreferred = false
+        scanAllMode = true
         let c = ensureCentral()
         if c.state == .poweredOn {
             devices.removeAll()
             onDevicesUpdated?([])
-            c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            c.scanForPeripherals(
+                withServices: nil,
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+            )
         }
     }
 
@@ -63,6 +75,7 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func connect(deviceID: UUID) {
         guard let p = peripherals[deviceID] else { return }
         stopScan()
+        autoConnectPreferred = false
         connectedPeripheral = p
         p.delegate = self
         ensureCentral().connect(p, options: nil)
@@ -96,35 +109,64 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         onStateChange?(central.state)
         if central.state == .poweredOn && autoConnectPreferred && connectedPeripheral == nil {
-            central.scanForPeripherals(withServices: [Self.nusServiceUUID], options: nil)
+            central.scanForPeripherals(
+                withServices: [Self.nusServiceUUID],
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+            )
         }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        let advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        let rawName = advName ?? peripheral.name ?? ""
-        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || advertisementData[CBAdvertisementDataServiceUUIDsKey] != nil else { return }
+        let rssiVal = RSSI.intValue
+        guard rssiVal < 0 && rssiVal > -105 else { return }
 
-        let displayName = trimmed.isEmpty ? "BLE NUS (\(peripheral.identifier.uuidString.prefix(6)))" : trimmed
+        let advUUIDs = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        let hasNus = !scanAllMode || advUUIDs.contains(Self.nusServiceUUID)
+
+        let advName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let periphName = peripheral.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prevName = devices[peripheral.identifier]?.name
+        let candidateName = [advName, periphName].compactMap { $0 }.first { !$0.isEmpty }
+
+        guard candidateName != nil || hasNus || !advUUIDs.isEmpty else { return }
+
+        let displayName: String
+        if let cName = candidateName {
+            displayName = cName
+        } else if let pName = prevName, !pName.hasPrefix("ESP32 NUS (") {
+            displayName = pName
+        } else {
+            displayName = "ESP32 NUS (\(peripheral.identifier.uuidString.prefix(6)))"
+        }
+
+        let mergedNus = hasNus || (devices[peripheral.identifier]?.hasNusService ?? false)
         peripherals[peripheral.identifier] = peripheral
-        devices[peripheral.identifier] = DiscoveredBLEDevice(
+        let updated = DiscoveredBLEDevice(
             id: peripheral.identifier,
             name: displayName,
-            rssi: RSSI.intValue
+            rssi: rssiVal,
+            hasNusService: mergedNus
         )
-        let sorted = devices.values.sorted { a, b in
-            let aJuken = a.name.localizedCaseInsensitiveContains("juken")
-            let bJuken = b.name.localizedCaseInsensitiveContains("juken")
-            if aJuken != bJuken { return aJuken }
-            return a.rssi > b.rssi
-        }
-        onDevicesUpdated?(sorted)
+        let changed = devices[peripheral.identifier]?.name != updated.name || devices[peripheral.identifier] == nil
+        devices[peripheral.identifier] = updated
 
-        if autoConnectPreferred && connectedPeripheral == nil && displayName.localizedCaseInsensitiveContains("juken") {
-            autoConnectPreferred = false
-            connect(deviceID: peripheral.identifier)
+        if changed {
+            let sorted = devices.values.sorted { a, b in
+                let aJuken = a.name.localizedCaseInsensitiveContains("juken")
+                let bJuken = b.name.localizedCaseInsensitiveContains("juken")
+                if aJuken != bJuken { return aJuken }
+                if a.hasNusService != b.hasNusService { return a.hasNusService }
+                return a.rssi > b.rssi
+            }
+            onDevicesUpdated?(sorted)
+        }
+
+        // Auto-konek langsung jika nama mengandung Juken ATAU layanan NUS cocok saat filter khusus NUS aktif
+        if autoConnectPreferred && connectedPeripheral == nil {
+            if displayName.localizedCaseInsensitiveContains("juken") || (!scanAllMode && mergedNus && rssiVal >= -85) {
+                connect(deviceID: peripheral.identifier)
+            }
         }
     }
 
@@ -138,7 +180,7 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             connectedPeripheral = nil
             rxChar = nil
         }
-        onDisconnected?(error?.localizedDescription ?? "Gagal menyambung ke BLE")
+        onDisconnected?(error?.localizedDescription ?? "Gagal menyambung ke Bluetooth BLE")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
@@ -153,11 +195,16 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let services = peripheral.services else {
-            onDisconnected?(error?.localizedDescription ?? "Layanan NUS tidak ditemukan")
+            onDisconnected?(error?.localizedDescription ?? "Layanan BLE NUS tidak ditemukan")
             return
         }
+        var found = false
         for svc in services where svc.uuid == Self.nusServiceUUID {
+            found = true
             peripheral.discoverCharacteristics([Self.nusRxCharUUID, Self.nusTxCharUUID], for: svc)
+        }
+        if !found {
+            onDisconnected?("Perangkat BLE bukan ESP32 Juken5-iOS")
         }
     }
 
@@ -171,7 +218,8 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             }
         }
         if rxChar != nil {
-            onConnected?(peripheral.name ?? "Juken5-iOS")
+            let knownName = devices[peripheral.identifier]?.name ?? peripheral.name ?? "Juken5-iOS"
+            onConnected?(knownName)
         }
     }
 

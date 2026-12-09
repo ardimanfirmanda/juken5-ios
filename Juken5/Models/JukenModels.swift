@@ -40,10 +40,36 @@ enum MapSource: String, CaseIterable, Identifiable {
 }
 
 enum ConnectionMode: String, CaseIterable, Identifiable {
-    case ble = "Bluetooth BLE"
-    case wifi = "Wi-Fi ESP32"
-    case simulator = "Simulasi ECU"
+    case wifiOnly = "Wi-Fi Only"
+    case btOnly = "BT Only"
+    case both = "Keduanya"
+
     var id: String { rawValue }
+
+    var usesWiFi: Bool {
+        self == .wifiOnly || self == .both
+    }
+
+    var usesBT: Bool {
+        self == .btOnly || self == .both
+    }
+
+    var subtitle: String {
+        switch self {
+        case .wifiOnly:
+            return "Hanya koneksi cepat Wi-Fi AP ESP32 (Juken5-Logger · 192.168.4.1). Bluetooth BLE iPhone dimatikan."
+        case .btOnly:
+            return "Hanya koneksi Bluetooth BLE ESP32 (Juken5-iOS) tanpa perlu mengganti Wi-Fi iPhone."
+        case .both:
+            return "Wi-Fi & Bluetooth BLE aktif bersamaan: prioritas kecepatan tinggi Wi-Fi dengan cadangan otomatis BT."
+        }
+    }
+}
+
+enum ActiveLinkChannel: String {
+    case none = "TERPUTUS"
+    case wifi = "WI-FI"
+    case ble = "BT BLE"
 }
 
 enum Map2DKind: String, CaseIterable, Identifiable {
@@ -219,17 +245,17 @@ enum SensorHealth: String, Codable {
 struct LiveTelemetry: Equatable {
     var rpm: Int = 0
     var tps: Int = 0
-    var afr: Double = 14.7
-    var vBat: Double = 12.6
-    var eot: Double = 32.0
-    var iat: Double = 29.5
-    var ignTiming: Double = 8.0
+    var afr: Double = 0.0
+    var vBat: Double = 0.0
+    var eot: Double = 0.0
+    var iat: Double = 0.0
+    var ignTiming: Double = 0.0
     var injPulseMs: Double = 0.0
     var packetHz: Int = 0
 
     var sensors: [String: SensorHealth] = [
-        "tps": .ok, "eot": .ok, "iat": .ok, "map": .ok,
-        "choke": .notAvailable, "coil": .engineOff, "injector": .engineOff, "pump": .engineOff
+        "tps": .notAvailable, "eot": .notAvailable, "iat": .notAvailable, "map": .notAvailable,
+        "choke": .notAvailable, "coil": .notAvailable, "injector": .notAvailable, "pump": .notAvailable
     ]
 
     var activeTpsRow: Int { JukenAxes.nearestTpsRow(tps) }
@@ -290,7 +316,10 @@ struct EspPocketStatus: Equatable {
     var usedKb: Int = 0
     var ecuConnected: Bool = false
     var demoMode: Bool = false
-    var ecuBaud: Int = 115200
+    var ecuBaud: Int = 57600
+    var radioMode: String = "BOTH"
+    var bleConnected: Bool = false
+    var hc05Connected: Bool = false
 }
 
 struct EspPocketLogSummary: Codable, Equatable, Identifiable {
