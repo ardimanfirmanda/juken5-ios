@@ -293,4 +293,188 @@ enum JukenBinaryCodec {
         lines.append("Limiter RPM,\(map.limiterRpm),Ignition Start,\(String(format: "%.1f", map.ignitionStartDeg)),Fan Temp,\(map.fanTempC),TPS Min,\(map.tpsMinRaw),TPS Max,\(map.tpsMaxRaw)")
         return lines.joined(separator: "\r\n")
     }
+
+    // MARK: - Surgical Raw-Byte Patcher untuk Shortcut Cockpit (100% Presisi Offset b1_cal.rs & b2_map.rs)
+    //
+    // Frame #B1# = 1022 B ("#B1#" 4 B + 1012 B payload + "*eE*\r\n" 6 B). Offset frame F = P + 4:
+    //   - rpm_limit      (u16, RPM)     : P = 582 -> F = 586
+    //   - fan_temp_ddeg  (u16, 0.1 °C)  : P = 598 -> F = 602
+    //   - rpm_idle_set   (u16, RPM)     : P = 600 -> F = 604
+    //   - dec_time       (u16, s * 2)   : P = 602 -> F = 606
+    //   - map_no         (u16, 1..2)    : P = 648 -> F = 652
+    private static let rawB1LimiterFrameOff = 586
+    private static let rawB1FanTempFrameOff = 602
+    private static let rawB1IdleRpmFrameOff = 604
+    private static let rawB1DecTimeFrameOff = 606
+    private static let rawB1MapNoFrameOff   = 652
+
+    static func readRawB1Summary(_ frame: Data) -> (limiterRpm: Int, idleRpm: Int, mapNo: Int, fanTempC: Double, decelSec: Double) {
+        guard frame.count == b1FrameSize else {
+            return (11200, 1500, 1, 92.0, 3.0)
+        }
+        let lim = Int(readU16(frame, rawB1LimiterFrameOff))
+        let fanRaw = Int(readU16(frame, rawB1FanTempFrameOff))
+        let idle = Int(readU16(frame, rawB1IdleRpmFrameOff))
+        let decRaw = Int(readU16(frame, rawB1DecTimeFrameOff))
+        let mapRaw = Int(readU16(frame, rawB1MapNoFrameOff))
+
+        let safeLim = (lim >= 5000 && lim <= 16500) ? lim : 11200
+        let safeIdle = (idle >= 900 && idle <= 3500) ? idle : 1500
+        let safeMap = (mapRaw == 1 || mapRaw == 2) ? mapRaw : 1
+        let safeFan = (fanRaw >= 550 && fanRaw <= 1350) ? (Double(fanRaw) / 10.0) : 92.0
+        let safeDec = (decRaw >= 0 && decRaw <= 80) ? (Double(decRaw) / 2.0) : 3.0
+        return (safeLim, safeIdle, safeMap, safeFan, safeDec)
+    }
+
+    static func buildPatchedB1(
+        from goldenB1: Data,
+        state: ShortcutActiveState
+    ) -> (frame: Data, payload: Data, crc: UInt32) {
+        var out = Data(goldenB1)
+        guard out.count == b1FrameSize else {
+            return (out, Data(), 0)
+        }
+        out.replaceSubrange(0..<4, with: headerB1)
+        out.replaceSubrange((b1FrameSize - 6)..<b1FrameSize, with: trailer)
+
+        let orig = readRawB1Summary(goldenB1)
+
+        if let customLim = state.customLimiterRpm {
+            let clamped = UInt16(max(5000, min(16000, customLim)))
+            writeU16(&out, rawB1LimiterFrameOff, clamped)
+        }
+
+        // Bila Timing Kuda aktif dan pengguna tidak mematok RPM idle manual, angkat sedikit setpoint idle agar ayunan stabil
+        var targetIdle: Int? = state.customIdleRpm
+        if targetIdle == nil && state.timingKuda != .off {
+            let minRumbleIdle: Int
+            switch state.timingKuda {
+            case .off: minRumbleIdle = orig.idleRpm
+            case .smooth: minRumbleIdle = 1650
+            case .medium: minRumbleIdle = 1750
+            case .extreme: minRumbleIdle = 1850
+            }
+            if orig.idleRpm < minRumbleIdle {
+                targetIdle = minRumbleIdle
+            }
+        }
+        if let idleVal = targetIdle {
+            writeU16(&out, rawB1IdleRpmFrameOff, UInt16(max(1100, min(2600, idleVal))))
+        }
+
+        if let mapNo = state.customMapNo {
+            writeU16(&out, rawB1MapNoFrameOff, UInt16(mapNo == 2 ? 2 : 1))
+        }
+
+        if let fanC = state.customFanTempC {
+            let ddeg = UInt16(max(650, min(1250, Int((fanC * 10.0).rounded()))))
+            writeU16(&out, rawB1FanTempFrameOff, ddeg)
+        }
+
+        // Pastikan dec_time minimal 3.0 detik (raw >= 6) saat Backfire aktif agar bensin lepas gas tidak diputus instan
+        if state.backfire != .off {
+            let curDec = readU16(out, rawB1DecTimeFrameOff)
+            if curDec < 6 {
+                writeU16(&out, rawB1DecTimeFrameOff, 6)
+            }
+        }
+
+        let payload = out.subdata(in: 4..<(4 + b1PayloadSize))
+        let crc = stm32CRC32(payload)
+        return (out, payload, crc)
+    }
+
+    static func buildPatchedB2(
+        from goldenB2: Data,
+        state: ShortcutActiveState
+    ) -> (frame: Data, payload: Data, crc: UInt32, modifiedCells: Int) {
+        var out = Data(goldenB2)
+        guard out.count == b2FrameSize else {
+            return (out, Data(), 0, 0)
+        }
+        out.replaceSubrange(0..<4, with: headerB2)
+        out.replaceSubrange((b2FrameSize - 6)..<b2FrameSize, with: trailer)
+
+        var touchedCells = Set<Int>()
+
+        func setIgnDeg(row: Int, col: Int, deg: Double) {
+            guard row >= 0, row < JukenAxes.rows, col >= 0, col < JukenAxes.cols else { return }
+            let idx = row * JukenAxes.cols + col
+            let raw = UInt16(max(0, min(650, Int((deg * 10.0).rounded()))))
+            writeU16(&out, b2IgnOffset + idx * 2, raw)
+            touchedCells.insert(idx)
+        }
+
+        func getIgnDeg(row: Int, col: Int) -> Double {
+            let idx = row * JukenAxes.cols + col
+            return Double(readU16(out, b2IgnOffset + idx * 2)) / 10.0
+        }
+
+        func addFuelCorrPct(row: Int, col: Int, deltaPct: Int) {
+            guard row >= 0, row < JukenAxes.rows, col >= 0, col < JukenAxes.cols else { return }
+            let idx = row * JukenAxes.cols + col
+            let base = Int(Int8(bitPattern: out[out.startIndex + b2CorrOffset + idx]))
+            let clamped = Int8(max(-50, min(48, base + deltaPct)))
+            out[out.startIndex + b2CorrOffset + idx] = UInt8(bitPattern: clamped)
+            touchedCells.insert(idx)
+        }
+
+        // 1. Overlay Timing Kuda / Rumble Idle (TPS 0%..2% = row 0..1, RPM 1000..2500 = col 0..6)
+        switch state.timingKuda {
+        case .off:
+            break
+        case .smooth:
+            for r in 0...1 {
+                for c in 0...1 { setIgnDeg(row: r, col: c, deg: 23.0); addFuelCorrPct(row: r, col: c, deltaPct: 6) }
+                for c in 2...4 { setIgnDeg(row: r, col: c, deg: 7.0);  addFuelCorrPct(row: r, col: c, deltaPct: -5) }
+                setIgnDeg(row: r, col: 5, deg: 11.5)
+            }
+        case .medium:
+            for r in 0...1 {
+                for c in 0...1 { setIgnDeg(row: r, col: c, deg: 26.0); addFuelCorrPct(row: r, col: c, deltaPct: 10) }
+                for c in 2...4 { setIgnDeg(row: r, col: c, deg: 4.5);  addFuelCorrPct(row: r, col: c, deltaPct: -8) }
+                setIgnDeg(row: r, col: 5, deg: 8.0); addFuelCorrPct(row: r, col: 5, deltaPct: -4)
+            }
+        case .extreme:
+            for r in 0...1 {
+                for c in 0...1 { setIgnDeg(row: r, col: c, deg: 29.0); addFuelCorrPct(row: r, col: c, deltaPct: 14) }
+                for c in 2...5 { setIgnDeg(row: r, col: c, deg: 2.5);  addFuelCorrPct(row: r, col: c, deltaPct: -12) }
+                setIgnDeg(row: r, col: 6, deg: 6.0); addFuelCorrPct(row: r, col: 6, deltaPct: -6)
+            }
+        }
+
+        // 2. Overlay Backfire / Pop & Bang saat lepas gas (TPS 0% = row 0, transisi halus TPS 2% = row 1)
+        if state.backfire != .off {
+            let loRpm = max(3500, min(11000, state.backfireMinRpm))
+            let hiRpm = max(loRpm + 500, min(13000, state.backfireMaxRpm))
+            let cLo = JukenAxes.nearestRpmCol(loRpm)
+            let cHi = JukenAxes.nearestRpmCol(hiRpm)
+
+            if cLo <= cHi {
+                for c in cLo...cHi {
+                    switch state.backfire {
+                    case .off:
+                        break
+                    case .mild:
+                        setIgnDeg(row: 0, col: c, deg: 5.5)
+                        addFuelCorrPct(row: 0, col: c, deltaPct: 7)
+                    case .medium:
+                        setIgnDeg(row: 0, col: c, deg: 2.5)
+                        addFuelCorrPct(row: 0, col: c, deltaPct: 14)
+                        setIgnDeg(row: 1, col: c, deg: min(getIgnDeg(row: 1, col: c), 11.0))
+                        addFuelCorrPct(row: 1, col: c, deltaPct: 4)
+                    case .brutal:
+                        setIgnDeg(row: 0, col: c, deg: 0.5)
+                        addFuelCorrPct(row: 0, col: c, deltaPct: 22)
+                        setIgnDeg(row: 1, col: c, deg: min(getIgnDeg(row: 1, col: c), 8.0))
+                        addFuelCorrPct(row: 1, col: c, deltaPct: 7)
+                    }
+                }
+            }
+        }
+
+        let payload = out.subdata(in: 4..<(4 + b2PayloadSize))
+        let crc = stm32CRC32(payload)
+        return (out, payload, crc, touchedCells.count)
+    }
 }

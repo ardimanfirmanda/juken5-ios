@@ -138,10 +138,21 @@ final class JukenStore: ObservableObject {
     @Published var crcVerified: Bool = false
     @Published var compareWithEcu: Bool = false
 
-    // Status GET MAP
+    // Status GET MAP & TULIS ECU (Staged Octal PSRAM + Verifikasi CRC-32)
     @Published var isGettingMap: Bool = false
     @Published var getMapProgress: Double = 0.0
     @Published var getMapStatusText: String = ""
+
+    @Published var goldenBackup: GoldenEcuBackup? = nil
+    @Published var shortcutState: ShortcutActiveState = ShortcutActiveState()
+    @Published var appliedShortcutState: ShortcutActiveState = ShortcutActiveState()
+    @Published var isWritingEcu: Bool = false
+    @Published var writeProgress: Double = 0.0
+    @Published var writeStatusText: String = ""
+
+    private var lastReportedCalCrc: UInt32? = nil
+    private var lastReportedMapCrc: UInt32? = nil
+    private var lastWriteDoneCrc: UInt32? = nil
 
     // Telemetri Live Murni (0 saat belum tersambung ke ESP32/ECU)
     @Published var live: LiveTelemetry = LiveTelemetry()
@@ -234,6 +245,7 @@ final class JukenStore: ObservableObject {
         ensureDefaultMapPresets()
         reloadSavedMapFiles()
         reloadSavedLogs()
+        loadGoldenBackupAndShortcutState()
         refreshSummaryStrings()
 
         // Mulai pemindaian otomatis sesuai mode pilihan tanpa pernah masuk simulasi palsu
@@ -548,8 +560,8 @@ final class JukenStore: ObservableObject {
             next = isBleConnected ? .ble : .none
         case .both:
             if isWifiConnected && isBleConnected {
-                // Jangan memutus GET MAP / unduhan log yang sedang berjalan di tengah jalan
-                if prev == .ble && (isGettingMap || downloadingEspId != nil) {
+                // Jangan memutus GET MAP / tulis ECU / unduhan log yang sedang berjalan di tengah jalan
+                if prev == .ble && (isGettingMap || isWritingEcu || downloadingEspId != nil) {
                     next = .ble
                 } else {
                     next = .wifi
@@ -618,7 +630,7 @@ final class JukenStore: ObservableObject {
             case .both:
                 connectionStage = "Wi-Fi: \(wifiStageText) · BT: \(bleStageText)"
             }
-        } else if !isGettingMap {
+        } else if !isGettingMap && !isWritingEcu {
             let linkTag = (connectionMode == .both && isWifiConnected && isBleConnected)
                 ? "Wi-Fi+BT"
                 : activeChannel.rawValue
@@ -710,13 +722,16 @@ final class JukenStore: ObservableObject {
             sendCommand("1501;0")
             try await waitForToken("B1", timeoutSec: 6.0)
 
+            let activeCore = (live.ecuCore == 1 || live.ecuCore == 2) ? live.ecuCore : 1
             getMapProgress = 0.30
-            getMapStatusText = "Membaca Blok #B2# (Base, Koreksi, Ign, Inj)..."
-            sendCommand("1502;1")
+            getMapStatusText = "Membaca Blok #B2# Core \(activeCore) (Base, Koreksi, Ign, Inj)..."
+            sendCommand("1502;\(activeCore)")
             try await waitForToken("B2", timeoutSec: 16.0)
 
             getMapProgress = 0.95
             getMapStatusText = "Verifikasi CRC32 (1500)..."
+            lastReportedCalCrc = nil
+            lastReportedMapCrc = nil
             sendCommand("1500")
             try? await waitForToken("9500", timeoutSec: 3.0)
 
@@ -724,6 +739,32 @@ final class JukenStore: ObservableObject {
             ecuMap.updatedAt = Date()
             hasLoadedEcuMap = true
             activeSource = .ecuData
+
+            // Bila belum punya Backup Asli ECU dan CRC-32 B1 + B2 terverifikasi 100%, kunci otomatis sebagai Golden Backup pertama
+            if goldenBackup == nil,
+               let rawB1 = ecuMap.rawB1, rawB1.count == JukenBinaryCodec.b1FrameSize,
+               let rawB2 = ecuMap.rawB2, rawB2.count == JukenBinaryCodec.b2FrameSize,
+               lastReportedCalCrc == ecuMap.crcB1,
+               lastReportedMapCrc == ecuMap.crcB2 {
+                let sum = JukenBinaryCodec.readRawB1Summary(rawB1)
+                let autoBak = GoldenEcuBackup(
+                    ecuModelName: ecuMap.ecuModelName,
+                    firmwareVersion: ecuMap.firmwareVersion,
+                    capturedAt: Date(),
+                    activeCore: activeCore,
+                    rawB1: rawB1,
+                    rawB2: rawB2,
+                    crcB1: ecuMap.crcB1,
+                    crcB2: ecuMap.crcB2,
+                    origLimiterRpm: sum.limiterRpm,
+                    origIdleRpm: sum.idleRpm,
+                    origMapNo: sum.mapNo,
+                    origFanTempC: sum.fanTempC,
+                    origDecelSec: sum.decelSec
+                )
+                persistGoldenBackup(autoBak)
+            }
+
             getMapProgress = 1.0
             getMapStatusText = "GET MAP BERHASIL!"
             showToast("GET MAP Berhasil! Semua tabel ECU telah dimuat.")
@@ -739,7 +780,7 @@ final class JukenStore: ObservableObject {
         keepAliveTickCount = 0
         keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 4.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isConnected, !self.isGettingMap, self.downloadingEspId == nil else { return }
+                guard let self, self.isConnected, !self.isGettingMap, !self.isWritingEcu, self.downloadingEspId == nil else { return }
                 self.keepAliveTickCount += 1
                 self.sendCommand("1B00", log: false)
                 if self.keepAliveTickCount % 2 == 0 {
@@ -772,6 +813,12 @@ final class JukenStore: ObservableObject {
     private func resolveWaiter(_ token: String) {
         if let w = waiters.removeValue(forKey: token) {
             w.resume()
+        }
+    }
+
+    private func rejectWaiter(_ token: String, message: String) {
+        if let w = waiters.removeValue(forKey: token) {
+            w.resume(throwing: NSError(domain: "JukenWrite", code: -10, userInfo: [NSLocalizedDescriptionKey: message]))
         }
     }
 
@@ -838,6 +885,8 @@ final class JukenStore: ObservableObject {
                 case "9500":
                     let c1 = parts.count > 1 ? UInt32(parts[1], radix: 16) : nil
                     let c2 = parts.count > 2 ? UInt32(parts[2], radix: 16) : nil
+                    self.lastReportedCalCrc = c1
+                    self.lastReportedMapCrc = c2
                     if let c1 {
                         self.crcVerified = (c1 == self.ecuMap.crcB1) && (c2 == nil || c2 == self.ecuMap.crcB2 || self.ecuMap.crcB2 == 0)
                     }
@@ -858,6 +907,10 @@ final class JukenStore: ObservableObject {
         var next = live
         if let tps = Int(s[1]) { next.tps = max(0, min(100, tps)) }
         if let vb = Double(s[2]) { next.vBat = vb }
+        if let coreRaw = Double(s[3]) {
+            let c = Int(coreRaw.rounded())
+            if c >= 1 && c <= 2 { next.ecuCore = c }
+        }
         if let rpm = Int(s[4]) { next.rpm = max(0, rpm) }
         if let eotRaw = Double(s[5]) { next.eot = eotRaw / 10.0 }
         if let afr = Double(s[6]) { next.afr = afr }
@@ -1122,6 +1175,31 @@ final class JukenStore: ObservableObject {
             downloadingEspId = nil
             pendingEspDownload = nil
             showToast("ESP32: \(arg)")
+        case "W_READY":
+            resolveWaiter("W_READY")
+        case "W_ACK":
+            resolveWaiter("W_ACK")
+        case "W_PROG":
+            if let s1 = arg.firstIndex(of: ";") {
+                let pctVal = Double(arg[..<s1]) ?? 50.0
+                let msg = String(arg[arg.index(after: s1)...])
+                if isWritingEcu {
+                    writeProgress = max(writeProgress, min(0.98, pctVal / 100.0))
+                    if !msg.isEmpty { writeStatusText = msg }
+                }
+            }
+        case "W_DONE":
+            let parts = arg.split(separator: ";").map(String.init)
+            if parts.count >= 2, let crc = UInt32(parts[1], radix: 16) {
+                lastWriteDoneCrc = crc
+            }
+            resolveWaiter("W_DONE")
+        case "W_ERR":
+            let errText = arg.trimmingCharacters(in: .whitespacesAndNewlines)
+            rejectWaiter("W_READY", message: errText)
+            rejectWaiter("W_ACK", message: errText)
+            rejectWaiter("W_DONE", message: errText)
+            showToast("Gagal Tulis ECU: \(errText)")
         default:
             break
         }
@@ -1297,6 +1375,383 @@ final class JukenStore: ObservableObject {
             .appendingPathComponent("JukenLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    private var backupsDir: URL {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("JukenBackups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private var goldenBackupUrl: URL {
+        backupsDir.appendingPathComponent("GoldenBackup_ECU_Asli.json")
+    }
+
+    private var shortcutStateUrl: URL {
+        backupsDir.appendingPathComponent("ShortcutActiveState.json")
+    }
+
+    private func loadGoldenBackupAndShortcutState() {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        if let d = try? Data(contentsOf: goldenBackupUrl),
+           let bak = try? dec.decode(GoldenEcuBackup.self, from: d),
+           bak.rawB1.count == JukenBinaryCodec.b1FrameSize,
+           bak.rawB2.count == JukenBinaryCodec.b2FrameSize {
+            goldenBackup = bak
+        }
+        if let d = try? Data(contentsOf: shortcutStateUrl),
+           let st = try? dec.decode(ShortcutActiveState.self, from: d) {
+            shortcutState = st
+            appliedShortcutState = st
+        }
+    }
+
+    private func persistGoldenBackup(_ backup: GoldenEcuBackup) {
+        goldenBackup = backup
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        if let d = try? enc.encode(backup) {
+            try? d.write(to: goldenBackupUrl, options: .atomic)
+        }
+        // Simpan juga salinan .j5map di daftar FILE DATA sebagai cadangan yang bisa dibuka/diekspor ke Excel kapan saja
+        var mapCopy = ecuMap
+        mapCopy.name = "BACKUP ASLI ECU (\(backup.ecuModelName))"
+        mapCopy.rawB1 = backup.rawB1
+        mapCopy.rawB2 = backup.rawB2
+        mapCopy.crcB1 = backup.crcB1
+        mapCopy.crcB2 = backup.crcB2
+        if let data = try? enc.encode(mapCopy) {
+            let url = mapsDir.appendingPathComponent("00_BACKUP_ASLI_ECU.j5map")
+            try? data.write(to: url, options: .atomic)
+            reloadSavedMapFiles()
+        }
+    }
+
+    private func persistShortcutState(_ st: ShortcutActiveState) {
+        appliedShortcutState = st
+        let enc = JSONEncoder()
+        if let d = try? enc.encode(st) {
+            try? d.write(to: shortcutStateUrl, options: .atomic)
+        }
+    }
+
+    // MARK: - Engine Tulis ECU Bertahap (PSRAM Staging + Verifikasi STM32 CRC-32)
+
+    var isSafeRpmForWrite: Bool {
+        live.rpm <= 2800
+    }
+
+    var hasPendingShortcutChanges: Bool {
+        shortcutState != appliedShortcutState
+    }
+
+    /// Mengambil & mengunci Backup Asli ECU dengan verifikasi ketat CRC-32 B1 & B2 terhadap balasan 9500.
+    @discardableResult
+    func captureGoldenBackupFromEcu() async -> Bool {
+        guard isConnected else {
+            showToast("Sambungkan ke ESP32-S3 terlebih dahulu")
+            return false
+        }
+        guard !isGettingMap && !isWritingEcu else { return false }
+
+        isGettingMap = true
+        getMapProgress = 0.05
+        getMapStatusText = "Menyiapkan pembacaan Backup Asli ECU..."
+        stopKeepAlive()
+
+        defer {
+            isGettingMap = false
+            sendCommand("160A")
+            startKeepAlive()
+            recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        }
+
+        do {
+            let activeCore = (live.ecuCore == 1 || live.ecuCore == 2) ? live.ecuCore : 1
+            sendCommand("160B")
+            try? await waitForToken("1A00", timeoutSec: 0.8)
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            assembler.reset()
+
+            getMapProgress = 0.12
+            getMapStatusText = "Identifikasi ECU (1616)..."
+            sendCommand("1616")
+            try await waitForToken("9616", timeoutSec: 2.5)
+
+            getMapProgress = 0.22
+            getMapStatusText = "Membaca #B1# Asli (1.022 byte)..."
+            sendCommand("1501;0")
+            try await waitForToken("B1", timeoutSec: 6.0)
+
+            getMapProgress = 0.35
+            getMapStatusText = "Membaca #B2# Asli Core \(activeCore) (10.258 byte)..."
+            sendCommand("1502;\(activeCore)")
+            try await waitForToken("B2", timeoutSec: 16.0)
+
+            getMapProgress = 0.94
+            getMapStatusText = "Verifikasi CRC-32 Hardware STM32 (1500)..."
+            lastReportedCalCrc = nil
+            lastReportedMapCrc = nil
+            sendCommand("1500")
+            try await waitForToken("9500", timeoutSec: 3.0)
+
+            guard let rawB1 = ecuMap.rawB1, rawB1.count == JukenBinaryCodec.b1FrameSize,
+                  let rawB2 = ecuMap.rawB2, rawB2.count == JukenBinaryCodec.b2FrameSize else {
+                throw NSError(domain: "JukenBackup", code: -4, userInfo: [NSLocalizedDescriptionKey: "Data mentah B1/B2 belum lengkap"])
+            }
+            guard let ecuC1 = lastReportedCalCrc, let ecuC2 = lastReportedMapCrc,
+                  ecuC1 == ecuMap.crcB1, ecuC2 == ecuMap.crcB2 else {
+                throw NSError(domain: "JukenBackup", code: -5, userInfo: [NSLocalizedDescriptionKey: "CRC-32 B1/B2 tidak cocok dengan ECU, pembacaan dibatalkan demi keamanan"])
+            }
+
+            let sum = JukenBinaryCodec.readRawB1Summary(rawB1)
+            let backup = GoldenEcuBackup(
+                ecuModelName: ecuMap.ecuModelName,
+                firmwareVersion: ecuMap.firmwareVersion,
+                capturedAt: Date(),
+                activeCore: activeCore,
+                rawB1: rawB1,
+                rawB2: rawB2,
+                crcB1: ecuC1,
+                crcB2: ecuC2,
+                origLimiterRpm: sum.limiterRpm,
+                origIdleRpm: sum.idleRpm,
+                origMapNo: sum.mapNo,
+                origFanTempC: sum.fanTempC,
+                origDecelSec: sum.decelSec
+            )
+            persistGoldenBackup(backup)
+            shortcutState = ShortcutActiveState()
+            persistShortcutState(shortcutState)
+            hasLoadedEcuMap = true
+            getMapProgress = 1.0
+            getMapStatusText = "BACKUP ASLI TERKUNCI (CRC OK)!"
+            showToast("Backup Asli ECU berhasil dikunci & disimpan di iPhone!")
+            return true
+        } catch {
+            getMapStatusText = "Gagal Backup: \(error.localizedDescription)"
+            showToast("Gagal ambil Backup Asli: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func transmitStagedBlockToEsp(
+        tag: String,
+        payload: Data,
+        expectedCrc: UInt32,
+        progressStart: Double,
+        progressSpan: Double
+    ) async throws {
+        let crcHex = JukenBinaryCodec.hexCRC(expectedCrc)
+        lastWriteDoneCrc = nil
+
+        writeProgress = progressStart
+        writeStatusText = "Menyiapkan buffer PSRAM ESP32-S3 (#\(tag)#)..."
+        sendCommand("@ESP:W_BEGIN;\(tag);\(payload.count);\(crcHex)")
+        try await waitForToken("W_READY", timeoutSec: 3.5)
+
+        // Pecah 144 byte per chunk (192 karakter Base64 -> baris ~212 byte, aman untuk BLE NUS maupun Wi-Fi)
+        let chunkSize = 144
+        let totalChunks = (payload.count + chunkSize - 1) / chunkSize
+        var seq = 0
+        var offset = 0
+
+        while offset < payload.count {
+            let end = min(payload.count, offset + chunkSize)
+            let slice = payload.subdata(in: offset..<end)
+            let b64 = slice.base64EncodedString()
+            let nextSeq = seq + 1
+            let expectsAck = (nextSeq % 4 == 0) || (end == payload.count)
+
+            sendCommand("@ESP:W_CHUNK;\(seq);\(b64)", log: false)
+            offset = end
+            seq = nextSeq
+
+            if expectsAck {
+                try await waitForToken("W_ACK", timeoutSec: 4.5)
+                let stageRatio = Double(offset) / Double(payload.count)
+                writeProgress = progressStart + progressSpan * (0.40 * stageRatio)
+                writeStatusText = "Mengunggah #\(tag)# ke PSRAM ESP32-S3 (\(seq)/\(totalChunks))..."
+            }
+        }
+
+        writeProgress = progressStart + progressSpan * 0.42
+        writeStatusText = "Verifikasi CRC PSRAM & Tulis ke ECU (#\(tag)#)..."
+        sendCommand("@ESP:W_COMMIT;\(tag);\(crcHex)")
+        try await waitForToken("W_DONE", timeoutSec: tag == "B1" ? 11.0 : 24.0)
+
+        if let doneCrc = lastWriteDoneCrc, doneCrc != expectedCrc {
+            throw NSError(
+                domain: "JukenWrite",
+                code: -12,
+                userInfo: [NSLocalizedDescriptionKey: "CRC selesai (\(JukenBinaryCodec.hexCRC(doneCrc))) tidak sama dengan target (\(crcHex))"]
+            )
+        }
+        writeProgress = progressStart + progressSpan
+    }
+
+    /// Menerapkan perubahan Shortcut Cockpit ke ECU Juken 5+ secara bedah byte presisi di atas Golden Backup.
+    func applyShortcutChanges() async {
+        guard isConnected else {
+            showToast("Sambungkan iPhone ke ESP32-S3 terlebih dahulu")
+            return
+        }
+        guard !isWritingEcu && !isGettingMap else { return }
+        guard isSafeRpmForWrite else {
+            showToast("Demi keamanan, lepas gas ke langsam (<2800 RPM) atau matikan mesin (kontak ON) sebelum tulis ECU")
+            return
+        }
+
+        // Ambil Golden Backup otomatis pada pemakaian pertama bila belum tersimpan
+        if goldenBackup == nil {
+            let targetAfterBackup = shortcutState
+            let ok = await captureGoldenBackupFromEcu()
+            guard ok, goldenBackup != nil else { return }
+            shortcutState = targetAfterBackup
+        }
+        guard let golden = goldenBackup else { return }
+
+        let prevB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: appliedShortcutState)
+        let nextB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: shortcutState)
+        let prevB2 = JukenBinaryCodec.buildPatchedB2(from: golden.rawB2, state: appliedShortcutState)
+        let nextB2 = JukenBinaryCodec.buildPatchedB2(from: golden.rawB2, state: shortcutState)
+
+        let needB1 = (nextB1.crc != prevB1.crc) || !hasLoadedEcuMap
+        let needB2 = (nextB2.crc != prevB2.crc)
+
+        if !needB1 && !needB2 {
+            persistShortcutState(shortcutState)
+            showToast("Setelan Shortcut sudah aktif di ECU")
+            return
+        }
+
+        isWritingEcu = true
+        writeProgress = 0.03
+        writeStatusText = "Menyiapkan paket Shortcut terverifikasi..."
+        stopKeepAlive()
+
+        defer {
+            isWritingEcu = false
+            startKeepAlive()
+            recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        }
+
+        do {
+            if needB1 && needB2 {
+                try await transmitStagedBlockToEsp(
+                    tag: "B1",
+                    payload: nextB1.payload,
+                    expectedCrc: nextB1.crc,
+                    progressStart: 0.04,
+                    progressSpan: 0.24
+                )
+                _ = JukenBinaryCodec.decodeB1(nextB1.frame, into: &ecuMap)
+
+                try await transmitStagedBlockToEsp(
+                    tag: "B2",
+                    payload: nextB2.payload,
+                    expectedCrc: nextB2.crc,
+                    progressStart: 0.28,
+                    progressSpan: 0.70
+                )
+                _ = JukenBinaryCodec.decodeB2(nextB2.frame, into: &ecuMap)
+            } else if needB1 {
+                try await transmitStagedBlockToEsp(
+                    tag: "B1",
+                    payload: nextB1.payload,
+                    expectedCrc: nextB1.crc,
+                    progressStart: 0.05,
+                    progressSpan: 0.93
+                )
+                _ = JukenBinaryCodec.decodeB1(nextB1.frame, into: &ecuMap)
+            } else if needB2 {
+                try await transmitStagedBlockToEsp(
+                    tag: "B2",
+                    payload: nextB2.payload,
+                    expectedCrc: nextB2.crc,
+                    progressStart: 0.05,
+                    progressSpan: 0.93
+                )
+                _ = JukenBinaryCodec.decodeB2(nextB2.frame, into: &ecuMap)
+            }
+
+            ecuMapStats = MapSummaryStats.compute(from: ecuMap)
+            crcVerified = true
+            persistShortcutState(shortcutState)
+            writeProgress = 1.0
+            writeStatusText = "SHORTCUT AKTIF & CRC-32 TERVERIFIKASI!"
+            showToast("Shortcut berhasil diterapkan ke ECU (CRC Terverifikasi)!")
+        } catch {
+            sendCommand("@ESP:W_ABORT", log: false)
+            writeStatusText = "Dibatalkan: \(error.localizedDescription)"
+            showToast("Gagal menerapkan Shortcut: \(error.localizedDescription)")
+        }
+    }
+
+    /// Mengembalikan 100% bit-per-bit Map Harian Asli (#B1# & #B2#) dari Golden Backup ke ECU dalam 1 klik.
+    func restoreOriginalGoldenBackup() async {
+        guard isConnected else {
+            showToast("Sambungkan iPhone ke ESP32-S3 terlebih dahulu")
+            return
+        }
+        guard !isWritingEcu && !isGettingMap else { return }
+        guard let golden = goldenBackup else {
+            showToast("Belum ada Backup Asli tersimpan — jalankan BACA BACKUP ASLI dulu")
+            return
+        }
+        guard isSafeRpmForWrite else {
+            showToast("Lepas gas ke langsam (<2800 RPM) atau matikan mesin (kontak ON) sebelum Restore")
+            return
+        }
+
+        let b1Payload = golden.rawB1.subdata(in: 4..<(4 + JukenBinaryCodec.b1PayloadSize))
+        let b2Payload = golden.rawB2.subdata(in: 4..<(4 + JukenBinaryCodec.b2PayloadSize))
+
+        isWritingEcu = true
+        writeProgress = 0.04
+        writeStatusText = "Memulihkan Map Harian Asli ke ECU..."
+        stopKeepAlive()
+
+        defer {
+            isWritingEcu = false
+            startKeepAlive()
+            recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        }
+
+        do {
+            try await transmitStagedBlockToEsp(
+                tag: "B1",
+                payload: b1Payload,
+                expectedCrc: golden.crcB1,
+                progressStart: 0.04,
+                progressSpan: 0.24
+            )
+            _ = JukenBinaryCodec.decodeB1(golden.rawB1, into: &ecuMap)
+
+            try await transmitStagedBlockToEsp(
+                tag: "B2",
+                payload: b2Payload,
+                expectedCrc: golden.crcB2,
+                progressStart: 0.28,
+                progressSpan: 0.70
+            )
+            _ = JukenBinaryCodec.decodeB2(golden.rawB2, into: &ecuMap)
+
+            ecuMapStats = MapSummaryStats.compute(from: ecuMap)
+            crcVerified = true
+            let clean = ShortcutActiveState()
+            shortcutState = clean
+            persistShortcutState(clean)
+            writeProgress = 1.0
+            writeStatusText = "MAP HARIAN ASLI PULIH 100% (CRC OK)!"
+            showToast("Map Harian Asli ECU pulih 100% (CRC B1 & B2 Cocok)!")
+        } catch {
+            sendCommand("@ESP:W_ABORT", log: false)
+            writeStatusText = "Gagal Restore: \(error.localizedDescription)"
+            showToast("Gagal memulihkan Map Asli: \(error.localizedDescription)")
+        }
     }
 
     private func ensureDefaultMapPresets() {

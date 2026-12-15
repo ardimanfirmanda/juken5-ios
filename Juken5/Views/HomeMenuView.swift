@@ -16,6 +16,7 @@ enum JukenRoute: Hashable {
 
 struct HomeMenuView: View {
     @EnvironmentObject private var store: JukenStore
+    var onSwitchToShortcut: () -> Void = {}
     @State private var navPath = NavigationPath()
     @State private var showConnectionSheet = false
     @State private var showReadOnlyInfo = false
@@ -78,7 +79,7 @@ struct HomeMenuView: View {
                     Text("5++")
                         .font(.system(size: 18, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.2")
+                    Text("v3.3")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -250,15 +251,15 @@ struct HomeMenuView: View {
                     }
 
                     Button {
-                        showReadOnlyInfo = true
+                        onSwitchToShortcut()
                     } label: {
-                        Label("EXECUTE", systemImage: "lock.fill")
-                            .font(.system(size: 12, weight: .bold))
+                        Label("SHORTCUT", systemImage: "bolt.shield.fill")
+                            .font(.system(size: 12, weight: .black))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 9)
-                            .background(JukenTheme.surfaceElevated.opacity(0.6))
-                            .foregroundColor(JukenTheme.textMuted)
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
+                            .background(JukenTheme.amber.opacity(0.22))
+                            .foregroundColor(JukenTheme.amber)
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.amber.opacity(0.55), lineWidth: 1))
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
                 }

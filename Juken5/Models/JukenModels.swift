@@ -392,6 +392,7 @@ enum SensorHealth: String, Codable {
 struct LiveTelemetry: Equatable {
     var rpm: Int = 0
     var tps: Int = 0
+    var ecuCore: Int = 1
     var afr: Double = 0.0
     var vBat: Double = 0.0
     var eot: Double = 0.0
@@ -488,4 +489,90 @@ struct SerialTraceEntry: Identifiable, Equatable {
     let time: String
     let dir: String // "TX" / "RX"
     let summary: String
+}
+
+// MARK: - Shortcut Cockpit Models (Ala aRacer / UMA Racing)
+
+enum BackfireLevel: String, Codable, CaseIterable, Identifiable {
+    case off = "OFF"
+    case mild = "RINGAN"
+    case medium = "SEDANG"
+    case brutal = "AGRESIF"
+
+    var id: String { rawValue }
+
+    var subtitle: String {
+        switch self {
+        case .off:
+            return "Standar harian tanpa letupan knalpot saat lepas gas."
+        case .mild:
+            return "Crackle halus saat tutup gas (TPS 0%, Ign 5.5°, Bensin +7%)."
+        case .medium:
+            return "Pop & Bang tegas khas motor balap (TPS 0–2%, Ign 2.5°, Bensin +14%)."
+        case .brutal:
+            return "Letupan padat agresif (TPS 0–2%, Ign 0.5°, Bensin +22%). Gunakan secukupnya."
+        }
+    }
+}
+
+enum TimingKudaLevel: String, Codable, CaseIterable, Identifiable {
+    case off = "OFF"
+    case smooth = "HALUS"
+    case medium = "KENCANG"
+    case extreme = "EKSTREM"
+
+    var id: String { rawValue }
+
+    var subtitle: String {
+        switch self {
+        case .off:
+            return "Langsam halus standar harian."
+        case .smooth:
+            return "Ayunan langsam ritmis ringan (1000–2250 RPM, TPS 0–2%)."
+        case .medium:
+            return "Irama kuda tegas khas road race tanpa mengganggu tarikan atas."
+        case .extreme:
+            return "Ayunan langsam galak seperti noken as durasi ekstrem (1000–2500 RPM)."
+        }
+    }
+}
+
+struct GoldenEcuBackup: Codable, Equatable {
+    var ecuModelName: String
+    var firmwareVersion: String
+    var capturedAt: Date
+    var activeCore: Int
+    var rawB1: Data
+    var rawB2: Data
+    var crcB1: UInt32
+    var crcB2: UInt32
+    var origLimiterRpm: Int
+    var origIdleRpm: Int
+    var origMapNo: Int
+    var origFanTempC: Double
+    var origDecelSec: Double
+}
+
+struct ShortcutActiveState: Codable, Equatable {
+    var backfire: BackfireLevel = .off
+    var backfireMinRpm: Int = 4500
+    var backfireMaxRpm: Int = 9000
+    var timingKuda: TimingKudaLevel = .off
+    var customLimiterRpm: Int? = nil
+    var customIdleRpm: Int? = nil
+    var customMapNo: Int? = nil
+    var customFanTempC: Double? = nil
+
+    var hasAnyActiveModification: Bool {
+        backfire != .off ||
+        timingKuda != .off ||
+        customLimiterRpm != nil ||
+        customIdleRpm != nil ||
+        customMapNo != nil ||
+        customFanTempC != nil
+    }
+
+    var requiresB2Write: Bool {
+        backfire != .off || timingKuda != .off
+    }
 }

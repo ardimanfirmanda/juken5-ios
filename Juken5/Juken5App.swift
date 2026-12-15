@@ -15,13 +15,40 @@ struct Juken5App: App {
         UINavigationBar.appearance().standardAppearance = navAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
         UINavigationBar.appearance().compactAppearance = navAppearance
+
+        let tabAppearance = UITabBarAppearance()
+        tabAppearance.configureWithOpaqueBackground()
+        tabAppearance.backgroundColor = UIColor(red: 0.045, green: 0.065, blue: 0.098, alpha: 1.0)
+        UITabBar.appearance().standardAppearance = tabAppearance
+        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
     }
 
     var body: some Scene {
         WindowGroup {
-            HomeMenuView()
+            MainRootTabView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
         }
+    }
+}
+
+struct MainRootTabView: View {
+    @State private var selectedTab: Int = 0
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            ShortcutCockpitView(onSwitchToProTuning: { selectedTab = 1 })
+                .tabItem {
+                    Label("Shortcut", systemImage: "bolt.shield.fill")
+                }
+                .tag(0)
+
+            HomeMenuView(onSwitchToShortcut: { selectedTab = 0 })
+                .tabItem {
+                    Label("Pro Tuning", systemImage: "slider.horizontal.3")
+                }
+                .tag(1)
+        }
+        .tint(JukenTheme.amber)
     }
 }
