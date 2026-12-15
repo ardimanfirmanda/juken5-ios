@@ -73,13 +73,13 @@ struct HomeMenuView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("JUKEN")
-                        .font(.system(size: 20, weight: .black, design: .rounded))
+                    Text("Alt")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.textPrimary)
-                    Text("5++")
-                        .font(.system(size: 18, weight: .black, design: .rounded))
+                    Text("Juken+")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.3")
+                    Text("v3.3.1")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)

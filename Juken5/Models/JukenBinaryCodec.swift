@@ -339,14 +339,8 @@ enum JukenBinaryCodec {
 
         let orig = readRawB1Summary(goldenB1)
 
-        if let customLim = state.customLimiterRpm {
-            let clamped = UInt16(max(5000, min(16000, customLim)))
-            writeU16(&out, rawB1LimiterFrameOff, clamped)
-        }
-
-        // Bila Timing Kuda aktif dan pengguna tidak mematok RPM idle manual, angkat sedikit setpoint idle agar ayunan stabil
-        var targetIdle: Int? = state.customIdleRpm
-        if targetIdle == nil && state.timingKuda != .off {
+        // Bila Timing Kuda aktif, angkat sedikit setpoint idle bila terlalu rendah agar ayunan langsam stabil & tidak mati
+        if state.timingKuda != .off {
             let minRumbleIdle: Int
             switch state.timingKuda {
             case .off: minRumbleIdle = orig.idleRpm
@@ -355,20 +349,8 @@ enum JukenBinaryCodec {
             case .extreme: minRumbleIdle = 1850
             }
             if orig.idleRpm < minRumbleIdle {
-                targetIdle = minRumbleIdle
+                writeU16(&out, rawB1IdleRpmFrameOff, UInt16(max(1100, min(2600, minRumbleIdle))))
             }
-        }
-        if let idleVal = targetIdle {
-            writeU16(&out, rawB1IdleRpmFrameOff, UInt16(max(1100, min(2600, idleVal))))
-        }
-
-        if let mapNo = state.customMapNo {
-            writeU16(&out, rawB1MapNoFrameOff, UInt16(mapNo == 2 ? 2 : 1))
-        }
-
-        if let fanC = state.customFanTempC {
-            let ddeg = UInt16(max(650, min(1250, Int((fanC * 10.0).rounded()))))
-            writeU16(&out, rawB1FanTempFrameOff, ddeg)
         }
 
         // Pastikan dec_time minimal 3.0 detik (raw >= 6) saat Backfire aktif agar bensin lepas gas tidak diputus instan

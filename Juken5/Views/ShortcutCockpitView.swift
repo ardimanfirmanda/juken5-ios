@@ -31,10 +31,6 @@ struct ShortcutCockpitView: View {
                         goldenBackupAndProgressCard
                         backfireCard
                         timingKudaCard
-                        quickLimiterCard
-                        dualMapCard
-                        quickIdleCard
-                        quickFanCoolingCard
                         proTuningJumpCard
                     }
                     .padding(.horizontal, 14)
@@ -83,24 +79,24 @@ struct ShortcutCockpitView: View {
                     Task { await store.restoreOriginalGoldenBackup() }
                 }
             } message: {
-                Text("Seluruh shortcut (Backfire, Timing Kuda, Limiter, Dual Map, Idle, Kipas) akan dimatikan dan blok #B1# + #B2# asli dari Backup ECU akan ditulis ulang beserta verifikasi CRC-32.")
+                Text("Mode Backfire dan Timing Kuda akan dimatikan lalu blok #B1# + #B2# asli dari Backup ECU akan ditulis ulang beserta verifikasi CRC-32.")
             }
         }
     }
 
-    // MARK: - 1. Header & Quick Connect
+    // MARK: - 1. Header Alt Juken+ & Quick Connect
 
     private var cockpitHeaderBar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("SHORTCUT")
-                        .font(.system(size: 20, weight: .black, design: .rounded))
+                    Text("Alt")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.textPrimary)
-                    Text("RACE")
-                        .font(.system(size: 18, weight: .black, design: .rounded))
+                    Text("Juken+")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.3")
+                    Text("v3.3.1")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -262,7 +258,7 @@ struct ShortcutCockpitView: View {
                 }
 
                 if let bak = store.goldenBackup {
-                    Text("\(bak.ecuModelName) · Core \(bak.activeCore) · Limiter Asli \(bak.origLimiterRpm) RPM · Idle \(bak.origIdleRpm) RPM")
+                    Text("\(bak.ecuModelName) · Core \(bak.activeCore) · Limiter \(bak.origLimiterRpm) RPM · Idle \(bak.origIdleRpm) RPM")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(JukenTheme.textPrimary)
                         .lineLimit(1)
@@ -272,7 +268,7 @@ struct ShortcutCockpitView: View {
                         .foregroundColor(JukenTheme.textSecondary)
                         .lineLimit(1)
                 } else {
-                    Text("Sebelum mengubah karakter mesin, baca & kunci dulu Map Harian Asli dari ECU. Semua efek di bawah hanya memodifikasi salinan di atas Backup Asli ini.")
+                    Text("Sebelum menyalakan efek Backfire atau Timing Kuda, baca & kunci dulu Map Harian Asli dari ECU. Semua efek di bawah hanya memodifikasi salinan di atas Backup Asli ini.")
                         .font(.system(size: 11))
                         .foregroundColor(JukenTheme.textSecondary)
                 }
@@ -369,7 +365,7 @@ struct ShortcutCockpitView: View {
                             Text("BACKFIRE · POP & BANG")
                                 .font(.system(size: 13, weight: .black))
                                 .foregroundColor(JukenTheme.textPrimary)
-                            Text("Letupan knalpot saat tutup gas (Blok B2 + Decel B1)")
+                            Text("Letupan knalpot saat tutup gas (TPS 0–2%)")
                                 .font(.system(size: 10))
                                 .foregroundColor(JukenTheme.textSecondary)
                         }
@@ -391,7 +387,7 @@ struct ShortcutCockpitView: View {
                             Text(lvl.rawValue)
                                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 9)
                                 .background(selected ? accent.opacity(0.24) : JukenTheme.surfaceElevated)
                                 .foregroundColor(selected ? (lvl == .off ? JukenTheme.textPrimary : accent) : JukenTheme.textSecondary)
                                 .overlay(
@@ -498,7 +494,7 @@ struct ShortcutCockpitView: View {
                             Text(lvl.rawValue)
                                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 9)
                                 .background(selected ? accent.opacity(0.24) : JukenTheme.surfaceElevated)
                                 .foregroundColor(selected ? (lvl == .off ? JukenTheme.textPrimary : accent) : JukenTheme.textSecondary)
                                 .overlay(
@@ -518,288 +514,7 @@ struct ShortcutCockpitView: View {
         }
     }
 
-    // MARK: - 6. Card 3: Quick RPM Limiter & Pit Limiter (<1 dtk B1)
-
-    private var quickLimiterCard: some View {
-        let origLim = store.goldenBackup?.origLimiterRpm ?? store.ecuMap.limiterRpm
-        let curLim = store.shortcutState.customLimiterRpm ?? origLim
-        let appliedLim = store.appliedShortcutState.customLimiterRpm ?? origLim
-
-        return JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HStack(spacing: 8) {
-                        iconBadge("speedometer", color: JukenTheme.red)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("QUICK LIMITER & PIT LIMITER")
-                                .font(.system(size: 13, weight: .black))
-                                .foregroundColor(JukenTheme.textPrimary)
-                            Text("Instan <1 detik lewat Blok #B1#")
-                                .font(.system(size: 10))
-                                .foregroundColor(JukenTheme.textSecondary)
-                        }
-                    }
-                    Spacer()
-                    EditableValuePill(
-                        text: "\(curLim) RPM",
-                        isEditable: true,
-                        fontSize: 13,
-                        accent: store.shortcutState.customLimiterRpm == nil ? JukenTheme.green : JukenTheme.red
-                    ) {
-                        editSpec = NumericEditSpec(
-                            title: "CUSTOM RPM LIMITER",
-                            subtitle: "Batas putaran mesin maksimum ECU Juken 5+",
-                            unit: "RPM",
-                            initialValue: Double(curLim),
-                            minValue: 5000,
-                            maxValue: 14500,
-                            decimals: 0
-                        ) { val in
-                            store.shortcutState.customLimiterRpm = Int(val.rounded())
-                        }
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    presetChip(
-                        title: "ASLI (\(origLim))",
-                        selected: store.shortcutState.customLimiterRpm == nil,
-                        accent: JukenTheme.green
-                    ) {
-                        store.shortcutState.customLimiterRpm = nil
-                    }
-                    presetChip(
-                        title: "PIT 5500",
-                        selected: store.shortcutState.customLimiterRpm == 5500,
-                        accent: JukenTheme.red
-                    ) {
-                        store.shortcutState.customLimiterRpm = 5500
-                    }
-                    presetChip(
-                        title: "HUJAN 8500",
-                        selected: store.shortcutState.customLimiterRpm == 8500,
-                        accent: JukenTheme.cyan
-                    ) {
-                        store.shortcutState.customLimiterRpm = 8500
-                    }
-                    presetChip(
-                        title: "SAFE 10500",
-                        selected: store.shortcutState.customLimiterRpm == 10500,
-                        accent: JukenTheme.amber
-                    ) {
-                        store.shortcutState.customLimiterRpm = 10500
-                    }
-                }
-
-                Text("Aktif di ECU: \(appliedLim) RPM · Ketuk angka kanan atas untuk mengetik RPM bebas (5000–14500).")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(JukenTheme.textMuted)
-            }
-        }
-    }
-
-    // MARK: - 7. Card 4: Sakelar Dual Map (Map 1 / Map 2)
-
-    private var dualMapCard: some View {
-        let origMap = store.goldenBackup?.origMapNo ?? store.live.ecuCore
-        let selectedMap = store.shortcutState.customMapNo
-
-        return JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HStack(spacing: 8) {
-                        iconBadge("arrow.left.arrow.right.square.fill", color: JukenTheme.cyan)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("SAKELAR DUAL MAP (CORE 1 / 2)")
-                                .font(.system(size: 13, weight: .black))
-                                .foregroundColor(JukenTheme.textPrimary)
-                            Text("Pindah slot Map 1 atau Map 2 instan (<1 detik)")
-                                .font(.system(size: 10))
-                                .foregroundColor(JukenTheme.textSecondary)
-                        }
-                    }
-                    Spacer()
-                    StatusPill(label: "LIVE CORE \(store.live.ecuCore)", color: JukenTheme.cyan)
-                }
-
-                HStack(spacing: 8) {
-                    presetChip(
-                        title: "ASLI (MAP \(origMap))",
-                        selected: selectedMap == nil,
-                        accent: JukenTheme.green
-                    ) {
-                        store.shortcutState.customMapNo = nil
-                    }
-                    presetChip(
-                        title: "MAP 1 (CORE 1)",
-                        selected: selectedMap == 1,
-                        accent: JukenTheme.cyan
-                    ) {
-                        store.shortcutState.customMapNo = 1
-                    }
-                    presetChip(
-                        title: "MAP 2 (CORE 2)",
-                        selected: selectedMap == 2,
-                        accent: JukenTheme.purple
-                    ) {
-                        store.shortcutState.customMapNo = 2
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - 8. Card 5: Target RPM Langsam (Idle Set)
-
-    private var quickIdleCard: some View {
-        let origIdle = store.goldenBackup?.origIdleRpm ?? 1500
-        let curIdle = store.shortcutState.customIdleRpm ?? origIdle
-
-        return JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HStack(spacing: 8) {
-                        iconBadge("dial.low.fill", color: JukenTheme.green)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("TARGET RPM LANGSAM (IDLE)")
-                                .font(.system(size: 13, weight: .black))
-                                .foregroundColor(JukenTheme.textPrimary)
-                            Text("Stasioner mesin instan lewat Blok #B1#")
-                                .font(.system(size: 10))
-                                .foregroundColor(JukenTheme.textSecondary)
-                        }
-                    }
-                    Spacer()
-                    EditableValuePill(
-                        text: "\(curIdle) RPM",
-                        isEditable: true,
-                        fontSize: 13,
-                        accent: store.shortcutState.customIdleRpm == nil ? JukenTheme.green : JukenTheme.amber
-                    ) {
-                        editSpec = NumericEditSpec(
-                            title: "TARGET RPM LANGSAM",
-                            subtitle: "Putaran stasioner mesin (rpm_idle_set)",
-                            unit: "RPM",
-                            initialValue: Double(curIdle),
-                            minValue: 1100,
-                            maxValue: 2500,
-                            decimals: 0
-                        ) { val in
-                            store.shortcutState.customIdleRpm = Int(val.rounded())
-                        }
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    presetChip(
-                        title: "ASLI (\(origIdle))",
-                        selected: store.shortcutState.customIdleRpm == nil,
-                        accent: JukenTheme.green
-                    ) {
-                        store.shortcutState.customIdleRpm = nil
-                    }
-                    presetChip(
-                        title: "1450 STD",
-                        selected: store.shortcutState.customIdleRpm == 1450,
-                        accent: JukenTheme.cyan
-                    ) {
-                        store.shortcutState.customIdleRpm = 1450
-                    }
-                    presetChip(
-                        title: "1650 NAIK",
-                        selected: store.shortcutState.customIdleRpm == 1650,
-                        accent: JukenTheme.amber
-                    ) {
-                        store.shortcutState.customIdleRpm = 1650
-                    }
-                    presetChip(
-                        title: "1900 RACE",
-                        selected: store.shortcutState.customIdleRpm == 1900,
-                        accent: JukenTheme.purple
-                    ) {
-                        store.shortcutState.customIdleRpm = 1900
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - 9. Card 6: Suhu Kipas Radiator / Cooling Cepat
-
-    private var quickFanCoolingCard: some View {
-        let origFan = store.goldenBackup?.origFanTempC ?? Double(store.ecuMap.fanTempC)
-        let curFan = store.shortcutState.customFanTempC ?? origFan
-
-        return JukenCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    HStack(spacing: 8) {
-                        iconBadge("fanblades.fill", color: JukenTheme.purple)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("SUHU KIPAS & COOLING MESIN")
-                                .font(.system(size: 13, weight: .black))
-                                .foregroundColor(JukenTheme.textPrimary)
-                            Text("Ambang aktif kipas/pendinginan Vario Bore-Up (#B1#)")
-                                .font(.system(size: 10))
-                                .foregroundColor(JukenTheme.textSecondary)
-                        }
-                    }
-                    Spacer()
-                    EditableValuePill(
-                        text: "\(Int(curFan.rounded())) °C",
-                        isEditable: true,
-                        fontSize: 13,
-                        accent: store.shortcutState.customFanTempC == nil ? JukenTheme.green : JukenTheme.cyan
-                    ) {
-                        editSpec = NumericEditSpec(
-                            title: "SUHU KIPAS RADIATOR",
-                            subtitle: "Ambang suhu aktivasi kipas radiator ECU",
-                            unit: "°C",
-                            initialValue: curFan,
-                            minValue: 68,
-                            maxValue: 108,
-                            decimals: 0
-                        ) { val in
-                            store.shortcutState.customFanTempC = val.rounded()
-                        }
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    presetChip(
-                        title: "ASLI (\(Int(origFan.rounded()))°)",
-                        selected: store.shortcutState.customFanTempC == nil,
-                        accent: JukenTheme.green
-                    ) {
-                        store.shortcutState.customFanTempC = nil
-                    }
-                    presetChip(
-                        title: "78° DINGIN",
-                        selected: store.shortcutState.customFanTempC == 78.0,
-                        accent: JukenTheme.cyan
-                    ) {
-                        store.shortcutState.customFanTempC = 78.0
-                    }
-                    presetChip(
-                        title: "84° BOREUP",
-                        selected: store.shortcutState.customFanTempC == 84.0,
-                        accent: JukenTheme.amber
-                    ) {
-                        store.shortcutState.customFanTempC = 84.0
-                    }
-                    presetChip(
-                        title: "90° HARIAN",
-                        selected: store.shortcutState.customFanTempC == 90.0,
-                        accent: JukenTheme.purple
-                    ) {
-                        store.shortcutState.customFanTempC = 90.0
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - 10. Link ke Halaman Pro Tuning & Data Logger Lengkap
+    // MARK: - 6. Link ke Halaman Pro Tuning & Data Logger Lengkap
 
     private var proTuningJumpCard: some View {
         Button {
@@ -812,7 +527,7 @@ struct ShortcutCockpitView: View {
                         Text("BUKA PRO TUNING · TABEL 21×61 · DATA LOGGER SD")
                             .font(.system(size: 12, weight: .black))
                             .foregroundColor(JukenTheme.textPrimary)
-                        Text("Akses Base Map, Fuel Correction, Ignition 2D, Warm-Up, MicroSD CSV & Diagnostic")
+                        Text("Akses Base Map, Fuel Correction, Ignition 2D, Limiter, Warm-Up, MicroSD CSV & Diagnostic")
                             .font(.system(size: 10))
                             .foregroundColor(JukenTheme.textSecondary)
                             .lineLimit(2)
@@ -827,17 +542,10 @@ struct ShortcutCockpitView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 11. Floating Apply Bar & Helpers
+    // MARK: - 7. Floating Apply Bar & Helpers
 
     private var pendingApplyFloatingBar: some View {
-        let needsB2 = (store.shortcutState.backfire != store.appliedShortcutState.backfire) ||
-                      (store.shortcutState.timingKuda != store.appliedShortcutState.timingKuda) ||
-                      (store.shortcutState.backfire != .off && (
-                        store.shortcutState.backfireMinRpm != store.appliedShortcutState.backfireMinRpm ||
-                        store.shortcutState.backfireMaxRpm != store.appliedShortcutState.backfireMaxRpm
-                      ))
-
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Button {
                 store.shortcutState = store.appliedShortcutState
             } label: {
@@ -859,7 +567,7 @@ struct ShortcutCockpitView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("TERAPKAN KE ECU SEKARANG")
                             .font(.system(size: 12, weight: .black))
-                        Text(needsB2 ? "Tulis PSRAM #B1#+#B2# + Cek CRC-32 (~3 dtk)" : "Tulis Cepat PSRAM #B1# + Cek CRC-32 (<1 dtk)")
+                        Text("Tulis Aman PSRAM #B1#+#B2# + Cek CRC-32 (~3 dtk)")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .opacity(0.85)
                     }
@@ -888,26 +596,6 @@ struct ShortcutCockpitView: View {
             .frame(width: 34, height: 34)
             .background(color.opacity(0.15))
             .clipShape(RoundedRectangle(cornerRadius: 9))
-    }
-
-    private func presetChip(title: String, selected: Bool, accent: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 4)
-                .background(selected ? accent.opacity(0.22) : JukenTheme.surfaceElevated)
-                .foregroundColor(selected ? accent : JukenTheme.textSecondary)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(selected ? accent : JukenTheme.border, lineWidth: selected ? 1.3 : 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
     }
 
     private func toastBanner(_ text: String) -> some View {

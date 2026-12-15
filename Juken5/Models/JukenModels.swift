@@ -558,18 +558,9 @@ struct ShortcutActiveState: Codable, Equatable {
     var backfireMinRpm: Int = 4500
     var backfireMaxRpm: Int = 9000
     var timingKuda: TimingKudaLevel = .off
-    var customLimiterRpm: Int? = nil
-    var customIdleRpm: Int? = nil
-    var customMapNo: Int? = nil
-    var customFanTempC: Double? = nil
 
     var hasAnyActiveModification: Bool {
-        backfire != .off ||
-        timingKuda != .off ||
-        customLimiterRpm != nil ||
-        customIdleRpm != nil ||
-        customMapNo != nil ||
-        customFanTempC != nil
+        backfire != .off || timingKuda != .off
     }
 
     var requiresB2Write: Bool {

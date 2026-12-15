@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "3.3.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "3.3.1"
+    CURRENT_PROJECT_VERSION: "9"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -28,7 +28,7 @@ targets:
     info:
       path: Juken5/Info.plist
       properties:
-        CFBundleDisplayName: "Juken 5+"
+        CFBundleDisplayName: "Alt Juken+"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
@@ -40,9 +40,9 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSBluetoothAlwaysUsageDescription: "Juken 5+ memakai Bluetooth Low Energy (BLE) untuk terhubung ke ESP32 (Juken5-iOS) dan membaca data ECU."
-        NSBluetoothPeripheralUsageDescription: "Juken 5+ memakai Bluetooth untuk terhubung ke modul ECU ESP32."
-        NSLocalNetworkUsageDescription: "Juken 5+ terhubung ke ESP32 (Wi-Fi Juken5-Logger) untuk membaca data ECU."
+        NSBluetoothAlwaysUsageDescription: "Alt Juken+ memakai Bluetooth Low Energy (BLE) untuk terhubung ke ESP32 (Juken5-iOS) dan membaca data ECU."
+        NSBluetoothPeripheralUsageDescription: "Alt Juken+ memakai Bluetooth untuk terhubung ke modul ECU ESP32."
+        NSLocalNetworkUsageDescription: "Alt Juken+ terhubung ke ESP32 (Wi-Fi Juken5-Logger) untuk membaca data ECU."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UIFileSharingEnabled: true
