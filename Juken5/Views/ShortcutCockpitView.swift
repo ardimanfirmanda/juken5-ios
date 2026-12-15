@@ -96,7 +96,7 @@ struct ShortcutCockpitView: View {
                     Text("Juken+")
                         .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.3.1")
+                    Text("v3.3.2")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -104,9 +104,9 @@ struct ShortcutCockpitView: View {
                         .foregroundColor(JukenTheme.green)
                         .clipShape(Capsule())
                 }
-                Text("\(store.ecuMap.ecuModelName) · CORE \(store.live.ecuCore) · \(safetyRpmShortLabel)")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(store.isSafeRpmForWrite ? JukenTheme.textSecondary : JukenTheme.red)
+                Text("Juken 5++ Core \(store.live.ecuCore)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(JukenTheme.textSecondary)
                     .lineLimit(1)
             }
 
@@ -138,10 +138,6 @@ struct ShortcutCockpitView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
-    }
-
-    private var safetyRpmShortLabel: String {
-        store.isSafeRpmForWrite ? "AMAN TULIS" : "RPM TINGGI (>2800)"
     }
 
     private var connBadgeSub: String {
@@ -258,7 +254,7 @@ struct ShortcutCockpitView: View {
                 }
 
                 if let bak = store.goldenBackup {
-                    Text("\(bak.ecuModelName) · Core \(bak.activeCore) · Limiter \(bak.origLimiterRpm) RPM · Idle \(bak.origIdleRpm) RPM")
+                    Text("Juken 5++ Core \(bak.activeCore) · Limiter \(bak.origLimiterRpm) RPM · Idle \(bak.origIdleRpm) RPM")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(JukenTheme.textPrimary)
                         .lineLimit(1)

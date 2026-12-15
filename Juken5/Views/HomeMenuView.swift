@@ -79,7 +79,7 @@ struct HomeMenuView: View {
                     Text("Juken+")
                         .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.3.1")
+                    Text("v3.3.2")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -87,8 +87,8 @@ struct HomeMenuView: View {
                         .foregroundColor(JukenTheme.green)
                         .clipShape(Capsule())
                 }
-                Text(store.currentMap.ecuModelName + " · " + store.currentMap.firmwareVersion)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                Text("Juken 5++ Core \(store.live.ecuCore)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundColor(JukenTheme.textSecondary)
                     .lineLimit(1)
             }

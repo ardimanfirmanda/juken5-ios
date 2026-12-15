@@ -290,7 +290,7 @@ enum JukenPresets {
         var map = JukenMapData(
             name: "Vario 125 KZR 59mm (Map Asli)",
             notes: "Bore-up 59mm 12:1 · Noken TS1 · TB 30mm · Injektor CB150 8H · Bypass Thermostat",
-            ecuModelName: "JUKEN 5++ VARIO 125 KZR",
+            ecuModelName: "Juken 5++",
             firmwareVersion: "V4.21",
             updatedAt: Date(),
             baseMapMs: kzrBase61,
