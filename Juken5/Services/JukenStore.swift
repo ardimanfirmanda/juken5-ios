@@ -45,9 +45,13 @@ final class JukenStreamAssembler {
             var lineBreakIdx: Int? = nil
             var binaryHeaderIdx: Int? = nil
             let count = buf.count
+            // Baris kontrol "@ESP:" selalu teks murni. Jangan pernah memotongnya walau berisi pola "#B1#" atau "#B2#".
+            let isEspControlLine = count >= 5 &&
+                buf[s] == 0x40 && buf[s + 1] == 0x45 && buf[s + 2] == 0x53 &&
+                buf[s + 3] == 0x50 && buf[s + 4] == 0x3A
             for offset in 0..<count {
                 let b = buf[s + offset]
-                if offset > 0 && b == 0x23 && offset + 3 < count {
+                if !isEspControlLine && offset > 0 && b == 0x23 && offset + 3 < count {
                     let b1 = buf[s + offset + 1]
                     let b2 = buf[s + offset + 2]
                     let b3 = buf[s + offset + 3]
@@ -149,6 +153,14 @@ final class JukenStore: ObservableObject {
     @Published var isWritingEcu: Bool = false
     @Published var writeProgress: Double = 0.0
     @Published var writeStatusText: String = ""
+
+    // Otorisasi tulis ECU (Firmware ESP32-S3 v5: PIN perangkat / pairing BLE)
+    @Published var espWriteAuth: EspWriteAuthState = .unknown
+    @Published var pinPromptVisible: Bool = false
+    @Published var pinPromptMessage: String = ""
+    @Published private(set) var hasSavedEspPin: Bool = EspPinKeychain.load() != nil
+    private var pinPromptContinuation: CheckedContinuation<String?, Never>? = nil
+    private var lastAuthStateAllowed: Bool = false
 
     private var lastReportedCalCrc: UInt32? = nil
     private var lastReportedMapCrc: UInt32? = nil
@@ -581,6 +593,8 @@ final class JukenStore: ObservableObject {
 
         if channelChanged {
             assembler.reset()
+            // Firmware v5 mengikat otorisasi ke koneksi: kanal baru = cek ulang
+            espWriteAuth = .unknown
         }
 
         if next == .none {
@@ -699,6 +713,7 @@ final class JukenStore: ObservableObject {
         }
 
         do {
+            let activeCore = await resolveActiveCore() ?? 1
             sendCommand("160B")
             try? await waitForToken("1A00", timeoutSec: 0.8)
             try? await Task.sleep(nanoseconds: 65_000_000)
@@ -722,9 +737,8 @@ final class JukenStore: ObservableObject {
             sendCommand("1501;0")
             try await waitForToken("B1", timeoutSec: 6.0)
 
-            let activeCore = (live.ecuCore == 1 || live.ecuCore == 2) ? live.ecuCore : 1
             getMapProgress = 0.30
-            getMapStatusText = "Membaca Blok #B2# Core \(activeCore) (Base, Koreksi, Ign, Inj)..."
+            getMapStatusText = "Membaca tabel map Core \(activeCore)..."
             sendCommand("1502;\(activeCore)")
             try await waitForToken("B2", timeoutSec: 16.0)
 
@@ -740,6 +754,7 @@ final class JukenStore: ObservableObject {
             hasLoadedEcuMap = true
             activeSource = .ecuData
 
+            var autoLockedBackup = false
             // Bila belum punya Backup Asli ECU dan CRC-32 B1 + B2 terverifikasi 100%, kunci otomatis sebagai Golden Backup pertama
             if goldenBackup == nil,
                let rawB1 = ecuMap.rawB1, rawB1.count == JukenBinaryCodec.b1FrameSize,
@@ -763,11 +778,14 @@ final class JukenStore: ObservableObject {
                     origDecelSec: sum.decelSec
                 )
                 persistGoldenBackup(autoBak)
+                autoLockedBackup = true
             }
 
             getMapProgress = 1.0
             getMapStatusText = "GET MAP BERHASIL!"
-            showToast("GET MAP Berhasil! Semua tabel ECU telah dimuat.")
+            showToast(autoLockedBackup
+                ? "GET MAP berhasil. Backup map harian Core \(activeCore) otomatis dikunci."
+                : "GET MAP berhasil. Semua tabel ECU sudah dimuat.")
         } catch {
             getMapStatusText = "GET MAP Gagal: \(error.localizedDescription)"
             showToast(error.localizedDescription)
@@ -822,7 +840,14 @@ final class JukenStore: ObservableObject {
         }
     }
 
+    private func rejectWaiter(_ token: String, error: Error) {
+        if let w = waiters.removeValue(forKey: token) {
+            w.resume(throwing: error)
+        }
+    }
+
     private func failAllWaiters(_ msg: String) {
+        finishPinPrompt(with: nil)
         let all = waiters
         waiters.removeAll()
         for (_, cont) in all {
@@ -909,7 +934,10 @@ final class JukenStore: ObservableObject {
         if let vb = Double(s[2]) { next.vBat = vb }
         if let coreRaw = Double(s[3]) {
             let c = Int(coreRaw.rounded())
-            if c >= 1 && c <= 2 { next.ecuCore = c }
+            if c >= 1 && c <= 2 {
+                next.ecuCore = c
+                resolveWaiter("CORE")
+            }
         }
         if let rpm = Int(s[4]) { next.rpm = max(0, rpm) }
         if let eotRaw = Double(s[5]) { next.eot = eotRaw / 10.0 }
@@ -1175,6 +1203,28 @@ final class JukenStore: ObservableObject {
             downloadingEspId = nil
             pendingEspDownload = nil
             showToast("ESP32: \(arg)")
+        case "AUTH_STATE":
+            lastAuthStateAllowed = arg.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+            resolveWaiter("AUTH_STATE")
+        case "AUTH_OK":
+            resolveWaiter("AUTH_OK")
+        case "AUTH_FAIL":
+            let f = arg.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            if f.first == "LOCKED" {
+                let secs = f.count > 1 ? (Int(f[1]) ?? 60) : 60
+                espWriteAuth = .locked(secs)
+                rejectWaiter("AUTH_OK", error: NSError(
+                    domain: "JukenAuth", code: -21,
+                    userInfo: [NSLocalizedDescriptionKey: "PIN salah terlalu sering. Otorisasi ESP32 dikunci \(secs) detik."]
+                ))
+            } else {
+                let left = f.first.flatMap { Int($0) }
+                espWriteAuth = .required
+                rejectWaiter("AUTH_OK", error: NSError(
+                    domain: "JukenAuth", code: -20,
+                    userInfo: [NSLocalizedDescriptionKey: left.map { "PIN salah (sisa \($0) percobaan)" } ?? "PIN salah"]
+                ))
+            }
         case "W_READY":
             resolveWaiter("W_READY")
         case "W_ACK":
@@ -1196,6 +1246,10 @@ final class JukenStore: ObservableObject {
             resolveWaiter("W_DONE")
         case "W_ERR":
             let errText = arg.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Firmware v5 menolak karena otorisasi -> buang cache agar tulis berikutnya cek ulang PIN
+            if errText.lowercased().contains("otorisasi") {
+                espWriteAuth = .unknown
+            }
             rejectWaiter("W_READY", message: errText)
             rejectWaiter("W_ACK", message: errText)
             rejectWaiter("W_DONE", message: errText)
@@ -1443,6 +1497,32 @@ final class JukenStore: ObservableObject {
         live.rpm <= 2800
     }
 
+    var ecuCoreLabel: String {
+        (live.ecuCore == 1 || live.ecuCore == 2) ? "Core \(live.ecuCore)" : "Core -"
+    }
+
+    /// Membaca core aktif dari paket live a603. Bila belum ada, minta ECU memancarkan data live lalu tunggu sebentar.
+    private func resolveActiveCore() async -> Int? {
+        if live.ecuCore == 1 || live.ecuCore == 2 { return live.ecuCore }
+        guard isConnected else { return nil }
+        sendCommand("160A")
+        try? await waitForToken("CORE", timeoutSec: 1.8)
+        return (live.ecuCore == 1 || live.ecuCore == 2) ? live.ecuCore : nil
+    }
+
+    /// Tolak penulisan bila core aktif ECU berbeda dengan core saat backup diambil, agar tabel tidak tertukar antar core.
+    private func verifyActiveCoreMatchesBackup(_ golden: GoldenEcuBackup) async -> Bool {
+        guard let core = await resolveActiveCore() else {
+            showToast("Core aktif ECU belum terbaca. Tunggu data live tampil lalu coba lagi.")
+            return false
+        }
+        guard core == golden.activeCore else {
+            showToast("ECU sedang di Core \(core), backup diambil di Core \(golden.activeCore). Ambil backup ulang di core ini.")
+            return false
+        }
+        return true
+    }
+
     var hasPendingShortcutChanges: Bool {
         shortcutState != appliedShortcutState
     }
@@ -1469,41 +1549,61 @@ final class JukenStore: ObservableObject {
         }
 
         do {
-            let activeCore = (live.ecuCore == 1 || live.ecuCore == 2) ? live.ecuCore : 1
+            getMapStatusText = "Membaca core aktif ECU..."
+            let detectedCore = await resolveActiveCore()
+
             sendCommand("160B")
             try? await waitForToken("1A00", timeoutSec: 0.8)
             try? await Task.sleep(nanoseconds: 70_000_000)
             assembler.reset()
 
             getMapProgress = 0.12
-            getMapStatusText = "Identifikasi ECU (1616)..."
+            getMapStatusText = "Mengenali ECU..."
             sendCommand("1616")
             try await waitForToken("9616", timeoutSec: 2.5)
 
             getMapProgress = 0.22
-            getMapStatusText = "Membaca #B1# Asli (1.022 byte)..."
+            getMapStatusText = "Membaca pengaturan ECU..."
             sendCommand("1501;0")
             try await waitForToken("B1", timeoutSec: 6.0)
 
-            getMapProgress = 0.35
-            getMapStatusText = "Membaca #B2# Asli Core \(activeCore) (10.258 byte)..."
-            sendCommand("1502;\(activeCore)")
-            try await waitForToken("B2", timeoutSec: 16.0)
-
-            getMapProgress = 0.94
-            getMapStatusText = "Verifikasi CRC-32 Hardware STM32 (1500)..."
-            lastReportedCalCrc = nil
-            lastReportedMapCrc = nil
-            sendCommand("1500")
-            try await waitForToken("9500", timeoutSec: 3.0)
-
-            guard let rawB1 = ecuMap.rawB1, rawB1.count == JukenBinaryCodec.b1FrameSize,
-                  let rawB2 = ecuMap.rawB2, rawB2.count == JukenBinaryCodec.b2FrameSize else {
-                throw NSError(domain: "JukenBackup", code: -4, userInfo: [NSLocalizedDescriptionKey: "Data mentah B1/B2 belum lengkap"])
+            guard let rawB1 = ecuMap.rawB1, rawB1.count == JukenBinaryCodec.b1FrameSize else {
+                throw NSError(domain: "JukenBackup", code: -4, userInfo: [NSLocalizedDescriptionKey: "Data pengaturan ECU belum lengkap, coba lagi"])
             }
-            guard let ecuC1 = lastReportedCalCrc, let ecuC2 = lastReportedMapCrc,
-                  ecuC1 == ecuMap.crcB1, ecuC2 == ecuMap.crcB2 else {
-                throw NSError(domain: "JukenBackup", code: -5, userInfo: [NSLocalizedDescriptionKey: "CRC-32 B1/B2 tidak cocok dengan ECU, pembacaan dibatalkan demi keamanan"])
+
+            // Coba core yang terdeteksi lebih dulu. Bila CRC tabel tidak cocok, coba core satunya.
+            let coreOrder: [Int] = (detectedCore == 2) ? [2, 1] : [1, 2]
+            var matched: (core: Int, rawB2: Data, c1: UInt32, c2: UInt32)? = nil
+            var calCrcMismatch = false
+
+            for (attempt, core) in coreOrder.enumerated() {
+                getMapProgress = attempt == 0 ? 0.35 : 0.65
+                getMapStatusText = "Membaca tabel map Core \(core)..."
+                sendCommand("1502;\(core)")
+                try await waitForToken("B2", timeoutSec: 16.0)
+
+                getMapStatusText = "Memeriksa keaslian data Core \(core)..."
+                lastReportedCalCrc = nil
+                lastReportedMapCrc = nil
+                sendCommand("1500")
+                try await waitForToken("9500", timeoutSec: 3.0)
+
+                guard let ecuC1 = lastReportedCalCrc, ecuC1 == ecuMap.crcB1 else {
+                    calCrcMismatch = true
+                    break
+                }
+                if let ecuC2 = lastReportedMapCrc, ecuC2 == ecuMap.crcB2,
+                   let rawB2 = ecuMap.rawB2, rawB2.count == JukenBinaryCodec.b2FrameSize {
+                    matched = (core, rawB2, ecuC1, ecuC2)
+                    break
+                }
+            }
+
+            if calCrcMismatch {
+                throw NSError(domain: "JukenBackup", code: -5, userInfo: [NSLocalizedDescriptionKey: "Data pengaturan rusak saat dibaca. Coba ambil backup lagi."])
+            }
+            guard let hit = matched else {
+                throw NSError(domain: "JukenBackup", code: -6, userInfo: [NSLocalizedDescriptionKey: "Tabel map tidak cocok dengan ECU di Core 1 maupun Core 2. Backup dibatalkan demi keamanan."])
             }
 
             let sum = JukenBinaryCodec.readRawB1Summary(rawB1)
@@ -1511,11 +1611,11 @@ final class JukenStore: ObservableObject {
                 ecuModelName: ecuMap.ecuModelName,
                 firmwareVersion: ecuMap.firmwareVersion,
                 capturedAt: Date(),
-                activeCore: activeCore,
+                activeCore: hit.core,
                 rawB1: rawB1,
-                rawB2: rawB2,
-                crcB1: ecuC1,
-                crcB2: ecuC2,
+                rawB2: hit.rawB2,
+                crcB1: hit.c1,
+                crcB2: hit.c2,
                 origLimiterRpm: sum.limiterRpm,
                 origIdleRpm: sum.idleRpm,
                 origMapNo: sum.mapNo,
@@ -1527,14 +1627,131 @@ final class JukenStore: ObservableObject {
             persistShortcutState(shortcutState)
             hasLoadedEcuMap = true
             getMapProgress = 1.0
-            getMapStatusText = "BACKUP ASLI TERKUNCI (CRC OK)!"
-            showToast("Backup Asli ECU berhasil dikunci & disimpan di iPhone!")
+            getMapStatusText = "BACKUP TERKUNCI DI CORE \(hit.core)"
+            showToast("Backup map harian Core \(hit.core) tersimpan di iPhone")
             return true
         } catch {
             getMapStatusText = "Gagal Backup: \(error.localizedDescription)"
             showToast("Gagal ambil Backup Asli: \(error.localizedDescription)")
             return false
         }
+    }
+
+    // MARK: - Otorisasi Tulis ECU (Firmware ESP32-S3 v5)
+
+    /// Dipanggil UI saat pengguna menekan OK pada dialog PIN.
+    func submitPinPrompt(_ pin: String) {
+        let clean = pin.trimmingCharacters(in: .whitespacesAndNewlines)
+        finishPinPrompt(with: clean.isEmpty ? nil : clean)
+    }
+
+    /// Dipanggil UI saat pengguna membatalkan dialog PIN.
+    func cancelPinPrompt() {
+        finishPinPrompt(with: nil)
+    }
+
+    /// Simpan PIN manual dari layar koneksi (tanpa menunggu proses tulis).
+    @discardableResult
+    func saveEspPin(_ pin: String) -> Bool {
+        let clean = pin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard EspPinKeychain.save(clean) else {
+            showToast("PIN harus 6 digit angka")
+            return false
+        }
+        hasSavedEspPin = true
+        if espWriteAuth != .legacyFirmware { espWriteAuth = .unknown }
+        showToast("PIN ESP32 tersimpan di Keychain iPhone")
+        return true
+    }
+
+    func forgetEspPin() {
+        EspPinKeychain.delete()
+        hasSavedEspPin = false
+        showToast("PIN ESP32 dihapus dari iPhone")
+    }
+
+    private func finishPinPrompt(with pin: String?) {
+        pinPromptVisible = false
+        if let cont = pinPromptContinuation {
+            pinPromptContinuation = nil
+            cont.resume(returning: pin)
+        }
+    }
+
+    private func requestPinFromUser(message: String) async -> String? {
+        finishPinPrompt(with: nil)
+        return await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            pinPromptContinuation = cont
+            pinPromptMessage = message
+            pinPromptVisible = true
+        }
+    }
+
+    /// Pastikan koneksi aktif boleh menulis ECU. Firmware v4 (tidak membalas AUTH_STATE)
+    /// diperlakukan sebagai "tanpa PIN" agar aplikasi tetap kompatibel.
+    private func ensureEspWriteAuthorization() async throws {
+        if espWriteAuth == .legacyFirmware || espWriteAuth == .authorized { return }
+
+        lastAuthStateAllowed = false
+        sendCommand("@ESP:AUTH_STATE", log: false)
+        do {
+            try await waitForToken("AUTH_STATE", timeoutSec: 1.5)
+        } catch let err as NSError where err.domain == "JukenTimeout" {
+            espWriteAuth = .legacyFirmware
+            appendTrace(dir: "SYS", summary: "ESP32 tidak membalas AUTH_STATE → firmware v4 (tanpa PIN)")
+            return
+        }
+        if lastAuthStateAllowed {
+            espWriteAuth = .authorized
+            return
+        }
+
+        espWriteAuth = .required
+        let prevStatus = writeStatusText
+        writeStatusText = "Menunggu PIN ESP32..."
+        defer { writeStatusText = prevStatus }
+
+        var message = activeChannel == .ble
+            ? "Masukkan PIN 6 digit yang tampil di layar ESP32 saat boot (atau pairing Bluetooth dengan PIN tersebut)."
+            : "Masukkan PIN 6 digit yang tampil di layar ESP32 saat boot."
+        var triedSavedPin = false
+
+        for _ in 0..<3 {
+            var pin: String? = nil
+            if !triedSavedPin, let saved = EspPinKeychain.load() {
+                pin = saved
+                triedSavedPin = true
+            } else {
+                pin = await requestPinFromUser(message: message)
+            }
+            guard let candidate = pin else {
+                throw NSError(domain: "JukenAuth", code: -22,
+                              userInfo: [NSLocalizedDescriptionKey: "Tulis ECU dibatalkan (PIN tidak dimasukkan)"])
+            }
+            guard EspPinKeychain.isValid(candidate) else {
+                message = "PIN harus 6 digit angka. Coba lagi."
+                continue
+            }
+
+            // Jangan catat PIN ke log diagnostik
+            appendTrace(dir: "TX", summary: "[\(activeChannel.rawValue)] @ESP:AUTH;******")
+            sendCommand("@ESP:AUTH;\(candidate)", log: false)
+            do {
+                try await waitForToken("AUTH_OK", timeoutSec: 3.0)
+                if EspPinKeychain.save(candidate) { hasSavedEspPin = true }
+                espWriteAuth = .authorized
+                return
+            } catch let err as NSError where err.domain == "JukenAuth" {
+                if err.code == -21 { throw err }   // terkunci, jangan coba lagi
+                if candidate == EspPinKeychain.load() {
+                    EspPinKeychain.delete()
+                    hasSavedEspPin = false
+                }
+                message = "\(err.localizedDescription). Periksa PIN di layar ESP32 / perintah !pin."
+            }
+        }
+        throw NSError(domain: "JukenAuth", code: -23,
+                      userInfo: [NSLocalizedDescriptionKey: "Otorisasi PIN ESP32 gagal"])
     }
 
     private func transmitStagedBlockToEsp(
@@ -1545,10 +1762,13 @@ final class JukenStore: ObservableObject {
         progressSpan: Double
     ) async throws {
         let crcHex = JukenBinaryCodec.hexCRC(expectedCrc)
+        let partName = (tag == "B1") ? "pengaturan" : "tabel map"
         lastWriteDoneCrc = nil
 
+        try await ensureEspWriteAuthorization()
+
         writeProgress = progressStart
-        writeStatusText = "Menyiapkan buffer PSRAM ESP32-S3 (#\(tag)#)..."
+        writeStatusText = "Menyiapkan pengiriman \(partName)..."
         sendCommand("@ESP:W_BEGIN;\(tag);\(payload.count);\(crcHex)")
         try await waitForToken("W_READY", timeoutSec: 3.5)
 
@@ -1573,12 +1793,12 @@ final class JukenStore: ObservableObject {
                 try await waitForToken("W_ACK", timeoutSec: 4.5)
                 let stageRatio = Double(offset) / Double(payload.count)
                 writeProgress = progressStart + progressSpan * (0.40 * stageRatio)
-                writeStatusText = "Mengunggah #\(tag)# ke PSRAM ESP32-S3 (\(seq)/\(totalChunks))..."
+                writeStatusText = "Mengirim \(partName) ke ESP32-S3 \(seq)/\(totalChunks)..."
             }
         }
 
         writeProgress = progressStart + progressSpan * 0.42
-        writeStatusText = "Verifikasi CRC PSRAM & Tulis ke ECU (#\(tag)#)..."
+        writeStatusText = "Menulis \(partName) ke ECU..."
         sendCommand("@ESP:W_COMMIT;\(tag);\(crcHex)")
         try await waitForToken("W_DONE", timeoutSec: tag == "B1" ? 11.0 : 24.0)
 
@@ -1612,6 +1832,7 @@ final class JukenStore: ObservableObject {
             shortcutState = targetAfterBackup
         }
         guard let golden = goldenBackup else { return }
+        guard await verifyActiveCoreMatchesBackup(golden) else { return }
 
         let prevB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: appliedShortcutState)
         let nextB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: shortcutState)
@@ -1629,7 +1850,7 @@ final class JukenStore: ObservableObject {
 
         isWritingEcu = true
         writeProgress = 0.03
-        writeStatusText = "Menyiapkan paket Shortcut terverifikasi..."
+        writeStatusText = "Menyiapkan perubahan..."
         stopKeepAlive()
 
         defer {
@@ -1681,8 +1902,8 @@ final class JukenStore: ObservableObject {
             crcVerified = true
             persistShortcutState(shortcutState)
             writeProgress = 1.0
-            writeStatusText = "SHORTCUT AKTIF & CRC-32 TERVERIFIKASI!"
-            showToast("Shortcut berhasil diterapkan ke ECU (CRC Terverifikasi)!")
+            writeStatusText = "SHORTCUT AKTIF DAN TERVERIFIKASI"
+            showToast("Shortcut aktif di ECU dan sudah diverifikasi")
         } catch {
             sendCommand("@ESP:W_ABORT", log: false)
             writeStatusText = "Dibatalkan: \(error.localizedDescription)"
@@ -1698,13 +1919,14 @@ final class JukenStore: ObservableObject {
         }
         guard !isWritingEcu && !isGettingMap else { return }
         guard let golden = goldenBackup else {
-            showToast("Belum ada Backup Asli tersimpan — jalankan BACA BACKUP ASLI dulu")
+            showToast("Belum ada backup. Tekan AMBIL BACKUP MAP HARIAN dulu.")
             return
         }
         guard isSafeRpmForWrite else {
             showToast("Lepas gas ke langsam (<2800 RPM) atau matikan mesin (kontak ON) sebelum Restore")
             return
         }
+        guard await verifyActiveCoreMatchesBackup(golden) else { return }
 
         let b1Payload = golden.rawB1.subdata(in: 4..<(4 + JukenBinaryCodec.b1PayloadSize))
         let b2Payload = golden.rawB2.subdata(in: 4..<(4 + JukenBinaryCodec.b2PayloadSize))
@@ -1745,8 +1967,8 @@ final class JukenStore: ObservableObject {
             shortcutState = clean
             persistShortcutState(clean)
             writeProgress = 1.0
-            writeStatusText = "MAP HARIAN ASLI PULIH 100% (CRC OK)!"
-            showToast("Map Harian Asli ECU pulih 100% (CRC B1 & B2 Cocok)!")
+            writeStatusText = "MAP HARIAN ASLI SUDAH PULIH"
+            showToast("Map harian asli sudah pulih dan diverifikasi")
         } catch {
             sendCommand("@ESP:W_ABORT", log: false)
             writeStatusText = "Gagal Restore: \(error.localizedDescription)"

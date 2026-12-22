@@ -392,7 +392,7 @@ enum SensorHealth: String, Codable {
 struct LiveTelemetry: Equatable {
     var rpm: Int = 0
     var tps: Int = 0
-    var ecuCore: Int = 1
+    var ecuCore: Int = 0 // 0 = belum terbaca, 1/2 = core aktif dari paket a603
     var afr: Double = 0.0
     var vBat: Double = 0.0
     var eot: Double = 0.0

@@ -16,10 +16,8 @@ enum JukenRoute: Hashable {
 
 struct HomeMenuView: View {
     @EnvironmentObject private var store: JukenStore
-    var onSwitchToShortcut: () -> Void = {}
     @State private var navPath = NavigationPath()
     @State private var showConnectionSheet = false
-    @State private var showReadOnlyInfo = false
 
     private let gridCols = [
         GridItem(.flexible(), spacing: 10),
@@ -34,7 +32,9 @@ struct HomeMenuView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         topHeaderBar
-                        quickModeStrip
+                        if !store.isConnected {
+                            DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
+                        }
                         ecuControlDeck
                         liveMiniStrip
                         menuSections
@@ -59,11 +59,6 @@ struct HomeMenuView: View {
                 ConnectionSheetView()
                     .environmentObject(store)
             }
-            .alert("Mode Aman Read-Only Aktif", isPresented: $showReadOnlyInfo) {
-                Button("Mengerti", role: .cancel) {}
-            } message: {
-                Text("Untuk melindungi ECU motor, fitur EXECUTE (Tulis ke ECU) masih dikunci. Semua fitur GET MAP (baca semua tabel asli ECU), Live Tuning View, Edit di FILE DATA, Bandingkan Map, Ekspor Excel CSV, dan Data Logger MicroSD sudah aktif 100%.")
-            }
         }
     }
 
@@ -79,7 +74,7 @@ struct HomeMenuView: View {
                     Text("Juken+")
                         .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.3.2")
+                    Text("v\(AppInfo.version)")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -87,7 +82,7 @@ struct HomeMenuView: View {
                         .foregroundColor(JukenTheme.green)
                         .clipShape(Capsule())
                 }
-                Text("Juken 5++ Core \(store.live.ecuCore)")
+                Text("Juken 5++ \(store.ecuCoreLabel)")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundColor(JukenTheme.textSecondary)
                     .lineLimit(1)
@@ -137,64 +132,15 @@ struct HomeMenuView: View {
         return store.espStatus.ecuConnected ? JukenTheme.green : JukenTheme.cyan
     }
 
-    private var quickModeStrip: some View {
-        JukenCard(padding: 10) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Picker("Mode Koneksi", selection: Binding(
-                        get: { store.connectionMode },
-                        set: { store.selectConnectionMode($0) }
-                    )) {
-                        ForEach(ConnectionMode.allCases) { m in
-                            Text(m.rawValue).tag(m)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Button {
-                        if store.isConnected {
-                            showConnectionSheet = true
-                        } else {
-                            store.connectSelectedMode()
-                        }
-                    } label: {
-                        Image(systemName: store.isConnected ? "checkmark.circle.fill" : "arrow.clockwise.circle.fill")
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundColor(store.isConnected ? JukenTheme.green : JukenTheme.amber)
-                            .padding(.leading, 4)
-                    }
-                }
-
-                Text(store.connectionStage)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundColor(store.isConnected ? JukenTheme.green : JukenTheme.textSecondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
     private var ecuControlDeck: some View {
         JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Picker("Sumber Map", selection: $store.activeSource) {
-                        ForEach(MapSource.allCases) { src in
-                            Text(src.rawValue).tag(src)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Button {
-                        showReadOnlyInfo = true
-                    } label: {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.system(size: 16))
-                            .foregroundColor(JukenTheme.green)
-                            .padding(7)
-                            .background(JukenTheme.green.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                Picker("Sumber Map", selection: $store.activeSource) {
+                    ForEach(MapSource.allCases) { src in
+                        Text(src.rawValue).tag(src)
                     }
                 }
+                .pickerStyle(.segmented)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -208,7 +154,7 @@ struct HomeMenuView: View {
                     }
                     Spacer()
                     StatusPill(
-                        label: store.activeSource == .ecuData ? "READ-ONLY" : "SIAP EDIT",
+                        label: store.activeSource == .ecuData ? "LIHAT SAJA" : "SIAP EDIT",
                         color: store.activeSource == .ecuData ? JukenTheme.cyan : JukenTheme.amber
                     )
                 }
@@ -249,20 +195,11 @@ struct HomeMenuView: View {
                             .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
-
-                    Button {
-                        onSwitchToShortcut()
-                    } label: {
-                        Label("SHORTCUT", systemImage: "bolt.shield.fill")
-                            .font(.system(size: 12, weight: .black))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                            .background(JukenTheme.amber.opacity(0.22))
-                            .foregroundColor(JukenTheme.amber)
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.amber.opacity(0.55), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 9))
-                    }
                 }
+
+                Text("GET MAP untuk melihat dan mengedit tabel. Backfire dan Timing Kuda ada di tab Shortcut.")
+                    .font(.system(size: 10))
+                    .foregroundColor(JukenTheme.textMuted)
             }
         }
     }

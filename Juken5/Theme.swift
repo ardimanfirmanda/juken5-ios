@@ -138,6 +138,70 @@ struct StatusPill: View {
     }
 }
 
+// MARK: - Info Versi Aplikasi (dibaca dari Info.plist, tidak perlu ditulis manual di setiap halaman)
+
+enum AppInfo {
+    static var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "-"
+    }
+}
+
+// MARK: - Banner Koneksi Bersama (dipakai di tab Shortcut & Pro Tuning saat belum terhubung)
+
+struct DisconnectedBanner: View {
+    @EnvironmentObject private var store: JukenStore
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        JukenCard(padding: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(JukenTheme.red)
+                    .frame(width: 30, height: 30)
+                    .background(JukenTheme.red.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("BELUM TERHUBUNG KE ESP32")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.textPrimary)
+                    Text(store.connectionStage)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(JukenTheme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    store.connectSelectedMode()
+                } label: {
+                    Text("SAMBUNG")
+                        .font(.system(size: 11, weight: .black))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(JukenTheme.amber)
+                        .foregroundColor(.black)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .padding(8)
+                        .background(JukenTheme.surfaceElevated)
+                        .foregroundColor(JukenTheme.textSecondary)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Komponen Ketik Angka Manual Universal (Tap-to-Type)
 
 struct NumericEditSpec: Identifiable {

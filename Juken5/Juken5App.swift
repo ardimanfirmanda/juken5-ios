@@ -33,22 +33,46 @@ struct Juken5App: App {
 }
 
 struct MainRootTabView: View {
+    @EnvironmentObject private var store: JukenStore
     @State private var selectedTab: Int = 0
+    @State private var pinInput: String = ""
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            ShortcutCockpitView(onSwitchToProTuning: { selectedTab = 1 })
+            ShortcutCockpitView()
                 .tabItem {
                     Label("Shortcut", systemImage: "bolt.shield.fill")
                 }
                 .tag(0)
 
-            HomeMenuView(onSwitchToShortcut: { selectedTab = 0 })
+            HomeMenuView()
                 .tabItem {
                     Label("Pro Tuning", systemImage: "slider.horizontal.3")
                 }
                 .tag(1)
         }
         .tint(JukenTheme.amber)
+        // Dialog PIN otorisasi tulis ECU (Firmware ESP32-S3 v5)
+        .alert("PIN Tulis ECU", isPresented: Binding(
+            get: { store.pinPromptVisible },
+            // Tombol Batal/Otorisasi yang menutup dialog; setter sengaja no-op agar urutan
+            // dismiss SwiftUI tidak membatalkan PIN yang baru diketik.
+            set: { _ in }
+        )) {
+            SecureField("6 digit PIN", text: $pinInput)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+            Button("Batal", role: .cancel) {
+                pinInput = ""
+                store.cancelPinPrompt()
+            }
+            Button("Otorisasi") {
+                let pin = pinInput
+                pinInput = ""
+                store.submitPinPrompt(pin)
+            }
+        } message: {
+            Text(store.pinPromptMessage)
+        }
     }
 }

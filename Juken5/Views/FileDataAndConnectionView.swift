@@ -6,6 +6,7 @@ struct ConnectionSheetView: View {
     @EnvironmentObject private var store: JukenStore
     @Environment(\.dismiss) private var dismiss
     @State private var wifiInput: String = ""
+    @State private var pinEntry: String = ""
 
     var body: some View {
         NavigationStack {
@@ -22,6 +23,7 @@ struct ConnectionSheetView: View {
                     if store.isConnected {
                         espHardwareControlCard
                     }
+                    espWriteSecurityCard
                 }
                 .padding(14)
             }
@@ -175,7 +177,7 @@ struct ConnectionSheetView: View {
                     )
                 }
 
-                Text("1. Hubungkan Wi-Fi iPhone ke Juken5-Logger (sandi: aa112233).\n2. Data Seluler 4G/5G tetap boleh menyala — aplikasi v3 otomatis mengikat jalur Wi-Fi lokal.")
+                Text("1. Hubungkan Wi-Fi iPhone ke Juken5-Logger. Firmware v5: sandi unik per unit tampil di layar bulat ESP32 saat boot (firmware v4: aa112233).\n2. Data Seluler 4G/5G tetap boleh menyala — aplikasi v3 otomatis mengikat jalur Wi-Fi lokal.")
                     .font(.system(size: 11))
                     .foregroundColor(JukenTheme.textSecondary)
 
@@ -313,6 +315,69 @@ struct ConnectionSheetView: View {
                             .padding(8)
                             .background(JukenTheme.surfaceElevated)
                             .foregroundColor(JukenTheme.textPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                }
+            }
+        }
+    }
+
+    private var espAuthColor: Color {
+        switch store.espWriteAuth {
+        case .authorized, .legacyFirmware: return JukenTheme.green
+        case .locked: return JukenTheme.red
+        case .required: return JukenTheme.amber
+        case .unknown: return JukenTheme.textMuted
+        }
+    }
+
+    private var espWriteSecurityCard: some View {
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("PIN TULIS ECU (FIRMWARE v5)", systemImage: "lock.shield")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.amber)
+                    Spacer()
+                    StatusPill(label: store.espWriteAuth.label, color: espAuthColor)
+                }
+
+                Text("PIN 6 digit tampil di layar bulat ESP32 saat boot (USB: !pin). Lewat Bluetooth, PIN yang sama dipakai untuk pairing iOS. PIN disimpan aman di Keychain iPhone dan otomatis dikirim saat tulis ECU.")
+                    .font(.system(size: 11))
+                    .foregroundColor(JukenTheme.textSecondary)
+
+                HStack(spacing: 8) {
+                    SecureField(store.hasSavedEspPin ? "PIN tersimpan ••••••" : "Masukkan PIN 6 digit", text: $pinEntry)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        .font(.system(size: 13, design: .monospaced))
+                        .padding(9)
+                        .background(JukenTheme.surfaceElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                    Button {
+                        if store.saveEspPin(pinEntry) { pinEntry = "" }
+                    } label: {
+                        Text("SIMPAN")
+                            .font(.system(size: 11, weight: .heavy))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(JukenTheme.amber)
+                            .foregroundColor(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+
+                if store.hasSavedEspPin {
+                    Button {
+                        store.forgetEspPin()
+                    } label: {
+                        Text("LUPAKAN PIN TERSIMPAN")
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(JukenTheme.red.opacity(0.18))
+                            .foregroundColor(JukenTheme.red)
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                     }
                 }

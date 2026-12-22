@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ShortcutCockpitView: View {
     @EnvironmentObject private var store: JukenStore
-    var onSwitchToProTuning: () -> Void = {}
 
     @State private var navPath = NavigationPath()
     @State private var showConnectionSheet = false
@@ -25,13 +24,12 @@ struct ShortcutCockpitView: View {
                     VStack(spacing: 13) {
                         cockpitHeaderBar
                         if !store.isConnected {
-                            quickConnectCard
+                            DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
                         }
                         liveTelemetryStrip
                         goldenBackupAndProgressCard
                         backfireCard
                         timingKudaCard
-                        proTuningJumpCard
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
@@ -65,26 +63,26 @@ struct ShortcutCockpitView: View {
             .sheet(item: $editSpec) { spec in
                 ManualNumericSheet(spec: spec)
             }
-            .alert("Perbarui Backup Asli ECU?", isPresented: $confirmRebackupAlert) {
+            .alert("Perbarui backup map harian?", isPresented: $confirmRebackupAlert) {
                 Button("Batal", role: .cancel) {}
-                Button("Baca & Timpa Backup", role: .destructive) {
+                Button("Ambil Ulang Backup", role: .destructive) {
                     Task { await store.captureGoldenBackupFromEcu() }
                 }
             } message: {
-                Text("Pastikan map yang sedang berada di dalam ECU saat ini adalah Map Harian Normal (bukan sedang mode Backfire/Timing Kuda) sebelum memperbarui Backup Asli.")
+                Text("Backfire atau Timing Kuda sedang aktif. Kembalikan map asli dulu sebelum mengambil backup baru, supaya backup tidak berisi efek.")
             }
-            .alert("Pulihkan Map Harian Asli?", isPresented: $confirmRestoreAlert) {
+            .alert("Kembalikan map harian asli?", isPresented: $confirmRestoreAlert) {
                 Button("Batal", role: .cancel) {}
-                Button("Pulihkan 100% Asli") {
+                Button("Kembalikan") {
                     Task { await store.restoreOriginalGoldenBackup() }
                 }
             } message: {
-                Text("Mode Backfire dan Timing Kuda akan dimatikan lalu blok #B1# + #B2# asli dari Backup ECU akan ditulis ulang beserta verifikasi CRC-32.")
+                Text("Backfire dan Timing Kuda akan dimatikan. Map harian dari backup ditulis ulang ke ECU lalu diperiksa.")
             }
         }
     }
 
-    // MARK: - 1. Header Alt Juken+ & Quick Connect
+    // MARK: - 1. Header Alt Juken+
 
     private var cockpitHeaderBar: some View {
         HStack(spacing: 10) {
@@ -96,7 +94,7 @@ struct ShortcutCockpitView: View {
                     Text("Juken+")
                         .font(.system(size: 21, weight: .black, design: .rounded))
                         .foregroundColor(JukenTheme.amber)
-                    Text("v3.3.2")
+                    Text("v\(AppInfo.version)")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -104,7 +102,7 @@ struct ShortcutCockpitView: View {
                         .foregroundColor(JukenTheme.green)
                         .clipShape(Capsule())
                 }
-                Text("Juken 5++ Core \(store.live.ecuCore)")
+                Text("Juken 5++ \(store.ecuCoreLabel)")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundColor(JukenTheme.textSecondary)
                     .lineLimit(1)
@@ -152,38 +150,7 @@ struct ShortcutCockpitView: View {
         return (store.espStatus.ecuConnected || store.espStatus.demoMode) ? JukenTheme.green : JukenTheme.amber
     }
 
-    private var quickConnectCard: some View {
-        JukenCard(padding: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Picker("Mode Koneksi", selection: Binding(
-                        get: { store.connectionMode },
-                        set: { store.selectConnectionMode($0) }
-                    )) {
-                        ForEach(ConnectionMode.allCases) { m in
-                            Text(m.rawValue).tag(m)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Button {
-                        store.connectSelectedMode()
-                    } label: {
-                        Image(systemName: "bolt.horizontal.circle.fill")
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundColor(JukenTheme.amber)
-                            .padding(.leading, 4)
-                    }
-                }
-                Text(store.connectionStage)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundColor(JukenTheme.textSecondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    // MARK: - 2. Strip Telemetri Live (Ketuk -> Live Meter)
+    // MARK: - 2. Strip Telemetri Live (Ketuk untuk Live Meter)
 
     private var liveTelemetryStrip: some View {
         Button {
@@ -233,22 +200,23 @@ struct ShortcutCockpitView: View {
                 .font(.system(size: 13, weight: .heavy, design: .monospaced))
                 .foregroundColor(color)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - 3. Golden Backup & 1-Click Normal Restore Deck
+    // MARK: - 3. Backup Map Harian & Kembalikan 1 Klik
 
     private var goldenBackupAndProgressCard: some View {
         JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("BACKUP ASLI ECU & PENGAMAN", systemImage: "checkmark.shield.fill")
+                    Label("BACKUP MAP HARIAN", systemImage: "checkmark.shield.fill")
                         .font(.system(size: 12, weight: .heavy, design: .monospaced))
                         .foregroundColor(store.goldenBackup != nil ? JukenTheme.green : JukenTheme.amber)
                     Spacer()
                     StatusPill(
-                        label: store.goldenBackup != nil ? "BACKUP TERKUNCI" : "BELUM BACKUP",
+                        label: store.goldenBackup != nil ? "TERSIMPAN" : "BELUM ADA",
                         color: store.goldenBackup != nil ? JukenTheme.green : JukenTheme.amber
                     )
                 }
@@ -258,13 +226,15 @@ struct ShortcutCockpitView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(JukenTheme.textPrimary)
                         .lineLimit(1)
-
-                    Text("CRC B1 \(JukenBinaryCodec.hexCRC(bak.crcB1)) · B2 \(JukenBinaryCodec.hexCRC(bak.crcB2)) · Disimpan \(Self.backupDateFormatter.string(from: bak.capturedAt))")
+                    Text("Disimpan \(Self.backupDateFormatter.string(from: bak.capturedAt)) · Terverifikasi dengan ECU")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(JukenTheme.textSecondary)
                         .lineLimit(1)
+                    Text("Ambil ulang backup setiap selesai tuning lewat aplikasi BRT atau laptop.")
+                        .font(.system(size: 10))
+                        .foregroundColor(JukenTheme.textMuted)
                 } else {
-                    Text("Sebelum menyalakan efek Backfire atau Timing Kuda, baca & kunci dulu Map Harian Asli dari ECU. Semua efek di bawah hanya memodifikasi salinan di atas Backup Asli ini.")
+                    Text("Langkah pertama: ambil backup saat map ECU masih map harian normal. Backfire dan Timing Kuda hanya mengubah salinan dari backup ini.")
                         .font(.system(size: 11))
                         .foregroundColor(JukenTheme.textSecondary)
                 }
@@ -296,12 +266,12 @@ struct ShortcutCockpitView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    if store.goldenBackup != nil {
+                if store.goldenBackup != nil {
+                    HStack(spacing: 8) {
                         Button {
                             confirmRestoreAlert = true
                         } label: {
-                            Label("KEMBALIKAN MAP ASLI (1-KLIK)", systemImage: "arrow.counterclockwise.circle.fill")
+                            Label("KEMBALIKAN MAP ASLI", systemImage: "arrow.counterclockwise.circle.fill")
                                 .font(.system(size: 12, weight: .black))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -310,7 +280,7 @@ struct ShortcutCockpitView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.green.opacity(0.5), lineWidth: 1))
                                 .clipShape(RoundedRectangle(cornerRadius: 9))
                         }
-                        .disabled(store.isWritingEcu || store.isGettingMap)
+                        .disabled(store.isWritingEcu || store.isGettingMap || !store.isConnected)
 
                         Button {
                             if store.appliedShortcutState.hasAnyActiveModification {
@@ -319,39 +289,50 @@ struct ShortcutCockpitView: View {
                                 Task { await store.captureGoldenBackupFromEcu() }
                             }
                         } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 14, weight: .bold))
-                                .padding(.horizontal, 12)
+                            Label("AMBIL ULANG", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 11, weight: .heavy))
+                                .padding(.horizontal, 10)
                                 .padding(.vertical, 10)
                                 .background(JukenTheme.surfaceElevated)
                                 .foregroundColor(JukenTheme.cyan)
                                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
                                 .clipShape(RoundedRectangle(cornerRadius: 9))
                         }
-                        .disabled(store.isWritingEcu || store.isGettingMap)
-                    } else {
-                        Button {
-                            Task { await store.captureGoldenBackupFromEcu() }
-                        } label: {
-                            Label("BACA & KUNCI BACKUP ASLI ECU", systemImage: "lock.doc.fill")
-                                .font(.system(size: 12, weight: .black))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(JukenTheme.amber)
-                                .foregroundColor(.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                        }
-                        .disabled(store.isWritingEcu || store.isGettingMap)
+                        .disabled(store.isWritingEcu || store.isGettingMap || !store.isConnected)
                     }
+                } else {
+                    Button {
+                        Task { await store.captureGoldenBackupFromEcu() }
+                    } label: {
+                        Label("AMBIL BACKUP MAP HARIAN", systemImage: "lock.doc.fill")
+                            .font(.system(size: 12, weight: .black))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(store.isConnected ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                            .foregroundColor(store.isConnected ? .black : JukenTheme.textMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                    .disabled(store.isWritingEcu || store.isGettingMap || !store.isConnected)
                 }
             }
         }
     }
 
-    // MARK: - 4. Card 1: Backfire / Pop & Bang
+    // MARK: - 4. Backfire / Pop & Bang
+
+    private var isBackfirePending: Bool {
+        let sel = store.shortcutState
+        let app = store.appliedShortcutState
+        if sel.backfire != app.backfire { return true }
+        if sel.backfire != .off && (sel.backfireMinRpm != app.backfireMinRpm || sel.backfireMaxRpm != app.backfireMaxRpm) {
+            return true
+        }
+        return false
+    }
 
     private var backfireCard: some View {
         let active = store.shortcutState.backfire != .off
+        let pending = isBackfirePending
         return JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -361,39 +342,23 @@ struct ShortcutCockpitView: View {
                             Text("BACKFIRE · POP & BANG")
                                 .font(.system(size: 13, weight: .black))
                                 .foregroundColor(JukenTheme.textPrimary)
-                            Text("Letupan knalpot saat tutup gas (TPS 0–2%)")
+                            Text("Letupan knalpot saat tutup gas")
                                 .font(.system(size: 10))
                                 .foregroundColor(JukenTheme.textSecondary)
                         }
                     }
                     Spacer()
                     StatusPill(
-                        label: store.appliedShortcutState.backfire.rawValue,
+                        label: "AKTIF: \(store.appliedShortcutState.backfire.rawValue)",
                         color: store.appliedShortcutState.backfire == .off ? JukenTheme.textMuted : JukenTheme.red
                     )
                 }
 
-                HStack(spacing: 6) {
-                    ForEach(BackfireLevel.allCases) { lvl in
-                        let selected = store.shortcutState.backfire == lvl
-                        let accent: Color = (lvl == .off) ? JukenTheme.textSecondary : (lvl == .brutal ? JukenTheme.red : JukenTheme.amber)
-                        Button {
-                            store.shortcutState.backfire = lvl
-                        } label: {
-                            Text(lvl.rawValue)
-                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(selected ? accent.opacity(0.24) : JukenTheme.surfaceElevated)
-                                .foregroundColor(selected ? (lvl == .off ? JukenTheme.textPrimary : accent) : JukenTheme.textSecondary)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(selected ? accent : JukenTheme.border, lineWidth: selected ? 1.4 : 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                levelPicker(
+                    options: BackfireLevel.allCases.map { ($0.rawValue, $0 == .brutal) },
+                    selectedIndex: BackfireLevel.allCases.firstIndex(of: store.shortcutState.backfire) ?? 0
+                ) { idx in
+                    store.shortcutState.backfire = BackfireLevel.allCases[idx]
                 }
 
                 Text(store.shortcutState.backfire.subtitle)
@@ -402,11 +367,11 @@ struct ShortcutCockpitView: View {
 
                 if active {
                     HStack(spacing: 8) {
-                        Text("RENTANG AKTIF:")
+                        Text("RENTANG RPM:")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundColor(JukenTheme.textMuted)
                         EditableValuePill(
-                            text: "\(store.shortcutState.backfireMinRpm) RPM",
+                            text: "\(store.shortcutState.backfireMinRpm)",
                             isEditable: true,
                             fontSize: 12,
                             accent: JukenTheme.cyan
@@ -431,7 +396,7 @@ struct ShortcutCockpitView: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundColor(JukenTheme.textMuted)
                         EditableValuePill(
-                            text: "\(store.shortcutState.backfireMaxRpm) RPM",
+                            text: "\(store.shortcutState.backfireMaxRpm)",
                             isEditable: true,
                             fontSize: 12,
                             accent: JukenTheme.amber
@@ -451,14 +416,20 @@ struct ShortcutCockpitView: View {
                         Spacer()
                     }
                 }
+
+                if pending {
+                    pendingNote
+                }
             }
         }
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(pending ? JukenTheme.amber : Color.clear, lineWidth: 1.5))
     }
 
-    // MARK: - 5. Card 2: Timing Kuda / Rumble Idle
+    // MARK: - 5. Timing Kuda / Rumble Idle
 
     private var timingKudaCard: some View {
         let active = store.shortcutState.timingKuda != .off
+        let pending = store.shortcutState.timingKuda != store.appliedShortcutState.timingKuda
         return JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -468,80 +439,57 @@ struct ShortcutCockpitView: View {
                             Text("TIMING KUDA · RUMBLE IDLE")
                                 .font(.system(size: 13, weight: .black))
                                 .foregroundColor(JukenTheme.textPrimary)
-                            Text("Ayunan langsam balap TPS 0–2% · Tarikan atas tetap mulus")
+                            Text("Ayunan langsam ala motor balap")
                                 .font(.system(size: 10))
                                 .foregroundColor(JukenTheme.textSecondary)
                         }
                     }
                     Spacer()
                     StatusPill(
-                        label: store.appliedShortcutState.timingKuda.rawValue,
+                        label: "AKTIF: \(store.appliedShortcutState.timingKuda.rawValue)",
                         color: store.appliedShortcutState.timingKuda == .off ? JukenTheme.textMuted : JukenTheme.amber
                     )
                 }
 
-                HStack(spacing: 6) {
-                    ForEach(TimingKudaLevel.allCases) { lvl in
-                        let selected = store.shortcutState.timingKuda == lvl
-                        let accent: Color = (lvl == .off) ? JukenTheme.textSecondary : (lvl == .extreme ? JukenTheme.red : JukenTheme.amber)
-                        Button {
-                            store.shortcutState.timingKuda = lvl
-                        } label: {
-                            Text(lvl.rawValue)
-                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(selected ? accent.opacity(0.24) : JukenTheme.surfaceElevated)
-                                .foregroundColor(selected ? (lvl == .off ? JukenTheme.textPrimary : accent) : JukenTheme.textSecondary)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(selected ? accent : JukenTheme.border, lineWidth: selected ? 1.4 : 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                levelPicker(
+                    options: TimingKudaLevel.allCases.map { ($0.rawValue, $0 == .extreme) },
+                    selectedIndex: TimingKudaLevel.allCases.firstIndex(of: store.shortcutState.timingKuda) ?? 0
+                ) { idx in
+                    store.shortcutState.timingKuda = TimingKudaLevel.allCases[idx]
                 }
 
                 Text(store.shortcutState.timingKuda.subtitle)
                     .font(.system(size: 11))
                     .foregroundColor(active ? JukenTheme.amber : JukenTheme.textSecondary)
-            }
-        }
-    }
 
-    // MARK: - 6. Link ke Halaman Pro Tuning & Data Logger Lengkap
+                if active {
+                    Text("Saat jalan pelan di kemacetan, tarikan awal bisa terasa sedikit tersendat.")
+                        .font(.system(size: 10))
+                        .foregroundColor(JukenTheme.textMuted)
+                }
 
-    private var proTuningJumpCard: some View {
-        Button {
-            onSwitchToProTuning()
-        } label: {
-            JukenCard(padding: 12) {
-                HStack(spacing: 12) {
-                    iconBadge("slider.horizontal.3", color: JukenTheme.amber)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("BUKA PRO TUNING · TABEL 21×61 · DATA LOGGER SD")
-                            .font(.system(size: 12, weight: .black))
-                            .foregroundColor(JukenTheme.textPrimary)
-                        Text("Akses Base Map, Fuel Correction, Ignition 2D, Limiter, Warm-Up, MicroSD CSV & Diagnostic")
-                            .font(.system(size: 10))
-                            .foregroundColor(JukenTheme.textSecondary)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(JukenTheme.amber)
+                if pending {
+                    pendingNote
                 }
             }
         }
-        .buttonStyle(.plain)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(pending ? JukenTheme.amber : Color.clear, lineWidth: 1.5))
     }
 
-    // MARK: - 7. Floating Apply Bar & Helpers
+    // MARK: - 6. Tombol Terapkan Melayang & Komponen Bantu
 
     private var pendingApplyFloatingBar: some View {
-        HStack(spacing: 8) {
+        let connected = store.isConnected
+        let safe = store.isSafeRpmForWrite
+        let canApply = connected && safe
+        let title = !connected ? "SAMBUNGKAN ESP32 DULU" : (!safe ? "TURUNKAN RPM DULU" : "TERAPKAN KE ECU")
+        let subtitle = !connected
+            ? "Pilihan tetap tersimpan, tinggal sambungkan"
+            : (!safe ? "Lepas gas ke langsam atau matikan mesin" : "Ditulis aman lalu diperiksa, sekitar 3 sampai 6 detik")
+        let bg: Color = !connected ? JukenTheme.surfaceElevated : (!safe ? JukenTheme.red : JukenTheme.amber)
+        let fg: Color = !connected ? JukenTheme.textMuted : .black
+
+        return HStack(spacing: 8) {
             Button {
                 store.shortcutState = store.appliedShortcutState
             } label: {
@@ -558,24 +506,26 @@ struct ShortcutCockpitView: View {
                 Task { await store.applyShortcutChanges() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "bolt.fill")
+                    Image(systemName: canApply ? "bolt.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 13, weight: .black))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("TERAPKAN KE ECU SEKARANG")
+                        Text(title)
                             .font(.system(size: 12, weight: .black))
-                        Text("Tulis Aman PSRAM #B1#+#B2# + Cek CRC-32 (~3 dtk)")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        Text(subtitle)
+                            .font(.system(size: 9, weight: .bold))
                             .opacity(0.85)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity)
-                .background(store.isSafeRpmForWrite ? JukenTheme.amber : JukenTheme.red)
-                .foregroundColor(.black)
+                .background(bg)
+                .foregroundColor(fg)
                 .clipShape(RoundedRectangle(cornerRadius: 11))
             }
+            .disabled(!canApply)
         }
         .padding(10)
         .background(Color(red: 0.05, green: 0.07, blue: 0.11).opacity(0.96))
@@ -583,6 +533,41 @@ struct ShortcutCockpitView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .shadow(color: Color.black.opacity(0.5), radius: 10, y: 4)
         .padding(.horizontal, 12)
+    }
+
+    private var pendingNote: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "exclamationmark.circle.fill")
+            Text("Belum diterapkan. Tekan TERAPKAN KE ECU di bawah.")
+        }
+        .font(.system(size: 10, weight: .bold))
+        .foregroundColor(JukenTheme.amber)
+    }
+
+    private func levelPicker(options: [(String, Bool)], selectedIndex: Int, onSelect: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { idx, opt in
+                let selected = idx == selectedIndex
+                let isOff = idx == 0
+                let accent: Color = isOff ? JukenTheme.textSecondary : (opt.1 ? JukenTheme.red : JukenTheme.amber)
+                Button {
+                    onSelect(idx)
+                } label: {
+                    Text(opt.0)
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(selected ? accent.opacity(0.24) : JukenTheme.surfaceElevated)
+                        .foregroundColor(selected ? (isOff ? JukenTheme.textPrimary : accent) : JukenTheme.textSecondary)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(selected ? accent : JukenTheme.border, lineWidth: selected ? 1.4 : 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func iconBadge(_ sysName: String, color: Color) -> some View {
