@@ -8,6 +8,7 @@ struct LazyCSVExport: Transferable {
     enum Payload {
         case map(JukenMapData)
         case log(DataLogSession)
+        case autoTune(AutoTuneEngine, JukenMapData)
     }
 
     let fileName: String
@@ -19,6 +20,10 @@ struct LazyCSVExport: Transferable {
 
     static func forLog(_ session: DataLogSession) -> LazyCSVExport {
         LazyCSVExport(fileName: session.id, payload: .log(session))
+    }
+
+    static func forAutoTune(engine: AutoTuneEngine, ecuMap: JukenMapData) -> LazyCSVExport {
+        LazyCSVExport(fileName: "AutoTune_\(ecuMap.ecuModelName)", payload: .autoTune(engine, ecuMap))
     }
 
     private func buildCSVString() -> String {
@@ -35,6 +40,8 @@ struct LazyCSVExport: Transferable {
                 )
             }
             return rows.joined(separator: "\r\n")
+        case .autoTune(let engine, let ecuMap):
+            return engine.exportCSV(for: ecuMap)
         }
     }
 

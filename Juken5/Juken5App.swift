@@ -45,11 +45,23 @@ struct MainRootTabView: View {
                 }
                 .tag(0)
 
+            AutoTuneView()
+                .tabItem {
+                    Label("Auto Tune", systemImage: "wand.and.stars")
+                }
+                .tag(1)
+
+            CompanionGifView()
+                .tabItem {
+                    Label("Emoticon", systemImage: "face.smiling.fill")
+                }
+                .tag(2)
+
             HomeMenuView()
                 .tabItem {
                     Label("Pro Tuning", systemImage: "slider.horizontal.3")
                 }
-                .tag(1)
+                .tag(3)
         }
         .tint(JukenTheme.amber)
         // Dialog PIN otorisasi tulis ECU (Firmware ESP32-S3 v5)

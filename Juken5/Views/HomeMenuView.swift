@@ -3,6 +3,8 @@ import SwiftUI
 enum JukenRoute: Hashable {
     case liveMeter
     case mappingLive
+    case autoTune
+    case companionGif
     case map2D(Map2DKind)
     case fuelIgnStart
     case warmUp
@@ -275,6 +277,22 @@ struct HomeMenuView: View {
                     accent: JukenTheme.purple,
                     route: .diagnostic
                 )
+                menuTile(
+                    title: "AUTO TUNE AFR",
+                    sub: "Rekam AFR · Saran Fuel · Kirim B2",
+                    badge: store.autoTuneRecording ? "MEREKAM" : "\(store.autoTuneEngine.usableCellsCount) Sel",
+                    icon: "wand.and.stars",
+                    accent: store.autoTuneRecording ? JukenTheme.red : JukenTheme.green,
+                    route: .autoTune
+                )
+                menuTile(
+                    title: "EMOTICON GIF",
+                    sub: "Layar Bulat GC9A01 · 71 GIF",
+                    badge: store.companionConfig.displayMode.title,
+                    icon: "face.smiling.fill",
+                    accent: JukenTheme.amber,
+                    route: .companionGif
+                )
             }
 
             sectionTitle("TABEL BENSIN & INJEKTOR (21 × 61)")
@@ -483,6 +501,10 @@ struct HomeMenuView: View {
             LiveMeterView()
         case .mappingLive:
             Map2DEditorView(initialKind: .fuelCorrection, liveFollowDefault: true)
+        case .autoTune:
+            AutoTuneView(embeddedInNavigation: true)
+        case .companionGif:
+            CompanionGifView(embeddedInNavigation: true)
         case .map2D(let kind):
             Map2DEditorView(initialKind: kind, liveFollowDefault: false)
         case .fuelIgnStart:

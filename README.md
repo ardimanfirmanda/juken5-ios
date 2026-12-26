@@ -1,6 +1,6 @@
-# Juken 5++ Pro untuk iPhone (SwiftUI Native v3.2)
+# Alt Juken+ untuk iPhone (SwiftUI Native v3.4.0)
 
-Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca data ECU BRT Juken 5 / 5+ secara real-time melalui modul ESP32 v3 (`esp32_juken5_st7789_sd_v3`).
+Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca dan mengelola data ECU BRT Juken 5 / 5+ secara real-time melalui modul ESP32-S3 (`esp32s3_juken5_gc9a01_sd_v4` / `v5`).
 
 ## 3 Mode Koneksi Murni (Tanpa Simulasi)
 - **Wi-Fi Only:** Koneksi kecepatan tinggi langsung ke SoftAP ESP32 (`Juken5-Logger`, `ws://192.168.4.1/ws`) melalui `Network.framework` (`NWConnection`) yang mengikat antarmuka Wi-Fi iPhone meskipun Data Seluler 4G/5G tetap menyala.
@@ -8,10 +8,10 @@ Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca 
 - **Keduanya:** Mengaktifkan Wi-Fi dan Bluetooth BLE secara bersamaan dengan prioritas kecepatan Wi-Fi serta failover otomatis ke Bluetooth BLE.
 
 ## Fitur Utama
-- **GET MAP (100% Read-Only Aman):** Membaca penuh blok `#B1#` (1.022 byte) dan `#B2#` (10.258 byte: 5 tabel 21×61) beserta verifikasi CRC32 STM32.
-- **Live Meter & Mapping Live:** Tachometer radial, spektrum AFR, TPS, 6 kartu sensor, crosshair sel tabel 2D yang mengikuti putaran mesin asli, serta **jejak histori gradasi merah berkontras tinggi** lintas seluruh tabel 2D dan kurva 1D lengkap dengan tombol toggle `JEJAK`, `RESET`, hitungan kunjungan, dan rata-rata AFR per sel.
-- **Data Logger & MicroSD ESP32:** Rekam langsung di iPhone atau unduh rekaman CSV dari kartu MicroSD ESP32 lengkap dengan grafik dan AFR History Heatmap.
-- **Tap-to-Type Ketik Manual & Mesin Performa Tinggi:** Seluruh angka di tabel 2D, kurva 1D (`Fuel Start`, `Warm Up`, `Dwell`), kalibrasi ADC TPS, dan seluruh parameter mesin (`Limiter`, `Idle`, `Decel`, `Jet Fuel`, `Fan`, `Overheat`, `VVA`) kini bisa langsung diketuk untuk mengetik nilai manual selain tombol `+` / `-`, disertai optimasi batch telemetri 15 Hz, tabel CRC32 cepat, dan ekspor CSV lazy bebas lag.
+- **Shortcut Race Cockpit:** Backfire (Pop & Bang), Timing Kuda (Rumble Idle), dan Golden Backup 1-klik restore bit-per-bit dengan verifikasi Core aktif serta STM32 CRC-32.
+- **Auto Tune AFR (v3.4.0, porting Juken PC v0.5):** Merekam AFR wideband per sel `21×61` di latar belakang saat mesin panas, gas & RPM stabil minimal 1 detik, bukan engine brake, dan AFR valid `9.5–19.5`. Menghitung saran Fuel Correction (`±5%` default) serta perkiraan sel kosong sekitar (`~`, pengurangan bensin dibatasi `2%`). Penerapan hanya mengubah `FILE DATA` dan bisa diurungkan, lalu dikirim ke ECU lewat modal konfirmasi keamanan (cek Core aktif, cek RPM, persetujuan mesin hidup, PIN v5, dan bedah byte Fuel Correction `#B2#`). Mendukung ekspor CSV.
+- **Kontrol Emoticon GIF GC9A01 (v3.4.0):** Mengatur 4 mode tampilan layar bulat (`GIF + HUD`, `GIF Penuh`, `MoTeC + Popup`, `MoTeC Saja`), 6 pilihan tint warna RGB, 8 tombol reaksi cepat, pemetaan bebas 10 kondisi motor dari katalog lengkap 71 GIF `128×64`, ekspor JSON ke clipboard, serta sinkronisasi protokol `@ESP:GIF_*` ke ESP32-S3.
+- **GET MAP & Pro Tuning:** Membaca penuh blok `#B1#` (1.022 byte) dan `#B2#` (10.258 byte: 5 tabel 21×61) beserta verifikasi CRC-32 STM32, Live Meter, Mapping Live dengan jejak merah gradasi, Data Logger MicroSD, Diagnostik 8 sensor, dan ketik angka manual (Tap-to-Type).
 
 ## PIN Tulis ECU (Firmware ESP32-S3 v5)
 Firmware `esp32s3_juken5_gc9a01_sd_v5` hanya menerima tulis ECU (`W_BEGIN/W_CHUNK/W_COMMIT`) dari koneksi yang terotorisasi:

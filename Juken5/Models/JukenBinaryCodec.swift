@@ -168,9 +168,14 @@ enum JukenBinaryCodec {
             let corrByte = Int(Int8(bitPattern: frame[base + b2CorrOffset + idx]))
             map.fuelCorrection[idx] = max(-50, min(50, corrByte))
 
-            let afrByte = Double(frame[base + b2AfrOffset + idx]) / 10.0
-            if afrByte >= 9.0 && afrByte <= 19.0 {
-                map.afrTarget[idx] = afrByte
+            let afrRaw = frame[base + b2AfrOffset + idx]
+            if afrRaw == 0 {
+                map.afrTarget[idx] = 0.0
+            } else {
+                let afrByte = Double(afrRaw) / 10.0
+                if afrByte >= 9.0 && afrByte <= 20.0 {
+                    map.afrTarget[idx] = afrByte
+                }
             }
         }
         map.updatedAt = Date()
@@ -233,7 +238,8 @@ enum JukenBinaryCodec {
                 let corr = Int8(max(-50, min(50, map.fuelCorrection[idx])))
                 ptr[b2CorrOffset + idx] = UInt8(bitPattern: corr)
 
-                let afr = UInt8(max(90, min(190, Int((map.afrTarget[idx] * 10.0).rounded()))))
+                let afrVal = map.afrTarget[idx]
+                let afr: UInt8 = afrVal <= 0.1 ? 0 : UInt8(max(90, min(200, Int((afrVal * 10.0).rounded()))))
                 ptr[b2AfrOffset + idx] = afr
             }
         }
@@ -458,5 +464,34 @@ enum JukenBinaryCodec {
         let payload = out.subdata(in: 4..<(4 + b2PayloadSize))
         let crc = stm32CRC32(payload)
         return (out, payload, crc, touchedCells.count)
+    }
+
+    /// Bedah byte presisi hanya pada tabel Fuel Correction (#B2#) di atas baseline rawB2 ECU.
+    /// Tabel Base Map, Ignition, Injector Timing, dan Target AFR tidak tersentuh sama sekali.
+    static func buildFuelCorrectionPatchedB2(
+        from baselineRawB2: Data,
+        fuelCorrection: [Int]
+    ) -> (frame: Data, payload: Data, crc: UInt32, changedCells: Int) {
+        var out = Data(baselineRawB2)
+        guard out.count == b2FrameSize, fuelCorrection.count == JukenAxes.cellCount else {
+            return (out, Data(), 0, 0)
+        }
+        out.replaceSubrange(0..<4, with: headerB2)
+        out.replaceSubrange((b2FrameSize - 6)..<b2FrameSize, with: trailer)
+
+        var changed = 0
+        let base = out.startIndex
+        for idx in 0..<JukenAxes.cellCount {
+            let oldVal = Int(Int8(bitPattern: out[base + b2CorrOffset + idx]))
+            let clamped = max(-50, min(50, fuelCorrection[idx]))
+            if clamped != oldVal {
+                out[base + b2CorrOffset + idx] = UInt8(bitPattern: Int8(clamped))
+                changed += 1
+            }
+        }
+
+        let payload = out.subdata(in: 4..<(4 + b2PayloadSize))
+        let crc = stm32CRC32(payload)
+        return (out, payload, crc, changed)
     }
 }

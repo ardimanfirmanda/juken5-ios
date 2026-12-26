@@ -1,0 +1,867 @@
+import SwiftUI
+
+struct AutoTuneView: View {
+    @EnvironmentObject private var store: JukenStore
+    var embeddedInNavigation: Bool = false
+
+    @State private var tableMode: AutoTuneTableMode = .afr
+    @State private var showFull16k: Bool = false
+    @State private var showSettings: Bool = false
+    @State private var showConnectionSheet: Bool = false
+    @State private var showClearAlert: Bool = false
+    @State private var showWriteSheet: Bool = false
+    @State private var editSpec: NumericEditSpec? = nil
+
+    @State private var selectedRow: Int = 6
+    @State private var selectedCol: Int = 12
+
+    private let tpsHeaderW: CGFloat = 42
+    private let rpmHeaderH: CGFloat = 24
+    private let cellW: CGFloat = 46
+    private let cellH: CGFloat = 25
+
+    private var visibleCols: Int {
+        showFull16k ? JukenAxes.cols : 41
+    }
+
+    var body: some View {
+        let _ = store.autoTuneRevision
+        let suggestions = store.autoTuneSuggestions()
+        let counts = countChangedSuggestions(suggestions)
+
+        Group {
+            if embeddedInNavigation {
+                mainContent(suggestions: suggestions, counts: counts)
+                    .navigationTitle("AUTO TUNE AFR")
+                    .navigationBarTitleDisplayMode(.inline)
+            } else {
+                NavigationStack {
+                    mainContent(suggestions: suggestions, counts: counts)
+                        .navigationBarHidden(true)
+                }
+            }
+        }
+        .sheet(isPresented: $showConnectionSheet) {
+            ConnectionSheetView()
+                .environmentObject(store)
+        }
+        .sheet(item: $editSpec) { spec in
+            ManualNumericSheet(spec: spec)
+        }
+        .sheet(isPresented: $showWriteSheet) {
+            AutoTuneWriteConfirmSheet()
+                .environmentObject(store)
+        }
+        .alert("Hapus semua sampel Auto Tune?", isPresented: $showClearAlert) {
+            Button("Batal", role: .cancel) {}
+            Button("Hapus Data", role: .destructive) {
+                store.clearAutoTuneData()
+            }
+        } message: {
+            Text("Semua data AFR yang direkam untuk map saat ini akan dikosongkan. Map di ECU dan FILE DATA tidak berubah.")
+        }
+    }
+
+    private func mainContent(
+        suggestions: [AutoTuneSuggestion?],
+        counts: (measured: Int, estimated: Int)
+    ) -> some View {
+        ZStack(alignment: .bottom) {
+            JukenTheme.bg.ignoresSafeArea()
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    if !embeddedInNavigation {
+                        topHeaderBar
+                        if !store.isConnected {
+                            DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
+                        }
+                    }
+                    controlDeckCard(counts: counts)
+                    settingsDisclosureCard
+                    tableAndInspectorCard(suggestions: suggestions, counts: counts)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 34)
+            }
+
+            if !embeddedInNavigation, let toast = store.toastMessage {
+                Text(toast)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.black.opacity(0.90))
+                    .overlay(Capsule().stroke(JukenTheme.amber.opacity(0.6), lineWidth: 1))
+                    .clipShape(Capsule())
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
+    }
+
+    // MARK: - Header
+
+    private var topHeaderBar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Alt")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
+                        .foregroundColor(JukenTheme.textPrimary)
+                    Text("Juken+")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
+                        .foregroundColor(JukenTheme.amber)
+                    Text("v\(AppInfo.version)")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(JukenTheme.green.opacity(0.18))
+                        .foregroundColor(JukenTheme.green)
+                        .clipShape(Capsule())
+                }
+                Text("Auto Tune AFR · Juken 5++ \(store.ecuCoreLabel)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(JukenTheme.textSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button {
+                showConnectionSheet = true
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.isConnected ? JukenTheme.green : JukenTheme.red)
+                        .frame(width: 8, height: 8)
+                    Text(store.isConnected ? store.activeChannel.rawValue : "KONEK")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(JukenTheme.textPrimary)
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(JukenTheme.amber)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(JukenTheme.surfaceElevated)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(JukenTheme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+
+    // MARK: - Deck Kontrol Auto Tune
+
+    private func controlDeckCard(counts: (measured: Int, estimated: Int)) -> some View {
+        let totalSuggest = counts.measured + counts.estimated
+        let totalSamples = store.autoTuneEngine.totalSamples
+        let usableCells = store.autoTuneEngine.usableCellsCount
+        let pendingWriteCells = store.pendingAutoTuneFuelDiffCount
+        let canRecord = store.autoTuneRecording || (store.isConnected && store.autoTuneEngine.isReady)
+
+        return JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verdictHeadline)
+                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                            .foregroundColor(verdictColor)
+                        Text("\(totalSamples) sampel · \(usableCells) sel cukup data · Core \(store.ecuLoadedCore > 0 ? "\(store.ecuLoadedCore)" : "-")")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(JukenTheme.textSecondary)
+                    }
+                    Spacer()
+                    StatusPill(
+                        label: store.autoTuneRecording ? "MEREKAM" : (store.autoTuneEngine.isReady ? "SIAP" : "GET MAP"),
+                        color: store.autoTuneRecording ? JukenTheme.red : (store.autoTuneEngine.isReady ? JukenTheme.green : JukenTheme.amber)
+                    )
+                }
+
+                // Live AFR / TPS / RPM / EOT strip
+                HStack(spacing: 0) {
+                    quickMetric("RPM", "\(store.live.rpm)", JukenTheme.amber)
+                    Divider().frame(height: 24).background(JukenTheme.border)
+                    quickMetric("TPS", "\(store.live.tps)%", JukenTheme.cyan)
+                    Divider().frame(height: 24).background(JukenTheme.border)
+                    quickMetric("AFR", store.live.afr > 0 ? JukenFormat.fixed1(store.live.afr) : "--", store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
+                    Divider().frame(height: 24).background(JukenTheme.border)
+                    quickMetric("EOT", store.isConnected ? "\(Int(store.live.eot.rounded()))°C" : "--", store.live.eot >= store.autoTuneSettings.minEotC ? JukenTheme.green : JukenTheme.amber)
+                }
+                .padding(.vertical, 6)
+                .background(JukenTheme.surfaceElevated)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                if store.isGettingMap {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: store.getMapProgress).tint(JukenTheme.cyan)
+                        Text(store.getMapStatusText)
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(JukenTheme.cyan)
+                    }
+                }
+
+                if store.isWritingEcu {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: store.writeProgress).tint(JukenTheme.amber)
+                        Text(store.writeStatusText)
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(JukenTheme.amber)
+                    }
+                }
+
+                if !store.autoTuneEngine.isReady {
+                    Button {
+                        Task { await store.performGetMap() }
+                    } label: {
+                        Label(store.isGettingMap ? "MEMBACA MAP ECU..." : "JALANKAN GET MAP ECU DULU", systemImage: "arrow.down.doc.fill")
+                            .font(.system(size: 12, weight: .black))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(store.isConnected ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                            .foregroundColor(store.isConnected ? .black : JukenTheme.textMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                    .disabled(!store.isConnected || store.isGettingMap || store.isWritingEcu)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        store.toggleAutoTuneRecording()
+                    } label: {
+                        Label(store.autoTuneRecording ? "STOP REKAM" : "MULAI REKAM AFR", systemImage: store.autoTuneRecording ? "stop.circle.fill" : "record.circle")
+                            .font(.system(size: 11.5, weight: .black))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(store.autoTuneRecording ? JukenTheme.red : (canRecord ? JukenTheme.green : JukenTheme.surfaceElevated))
+                            .foregroundColor(store.autoTuneRecording ? .white : (canRecord ? .black : JukenTheme.textMuted))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                    .disabled(!canRecord || store.isWritingEcu || store.isGettingMap)
+
+                    Button {
+                        _ = store.applyAutoTuneSuggestionsToFileData()
+                    } label: {
+                        Label("TERAPKAN (\(totalSuggest))", systemImage: "wand.and.stars")
+                            .font(.system(size: 11.5, weight: .black))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(totalSuggest > 0 ? JukenTheme.cyan : JukenTheme.surfaceElevated)
+                            .foregroundColor(totalSuggest > 0 ? .black : JukenTheme.textMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                    .disabled(totalSuggest == 0 || store.isWritingEcu || store.isGettingMap)
+                }
+
+                HStack(spacing: 8) {
+                    if pendingWriteCells > 0 {
+                        Button {
+                            showWriteSheet = true
+                        } label: {
+                            Label("KIRIM B2 KE ECU (\(pendingWriteCells))", systemImage: "arrow.up.doc.fill")
+                                .font(.system(size: 11, weight: .black))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(JukenTheme.amber)
+                                .foregroundColor(.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                        .disabled(!store.isConnected || store.isWritingEcu || store.isGettingMap)
+                    }
+
+                    if store.autoTuneUndoFuelCorrection != nil {
+                        Button {
+                            store.undoAutoTuneApply()
+                        } label: {
+                            Label("URUNGKAN", systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
+                                .background(JukenTheme.surfaceElevated)
+                                .foregroundColor(JukenTheme.amber)
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.amber.opacity(0.45), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                    }
+
+                    if totalSamples > 0 {
+                        ShareLink(
+                            item: LazyCSVExport.forAutoTune(
+                                engine: store.autoTuneEngine,
+                                ecuMap: store.ecuMap
+                            ),
+                            preview: SharePreview("Data Auto Tune AFR (CSV)")
+                        ) {
+                            Label("CSV", systemImage: "square.and.arrow.up")
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
+                                .background(JukenTheme.surfaceElevated)
+                                .foregroundColor(JukenTheme.textPrimary)
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+
+                        Button {
+                            showClearAlert = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12, weight: .bold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
+                                .background(JukenTheme.red.opacity(0.18))
+                                .foregroundColor(JukenTheme.red)
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.red.opacity(0.45), lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                    }
+                }
+
+                Text("Wajib sensor AFR wideband tersambung ke Juken. Terapkan hanya mengubah Fuel Correction di FILE DATA dan tidak langsung menulis ke ECU.")
+                    .font(.system(size: 10))
+                    .foregroundColor(JukenTheme.amber.opacity(0.9))
+            }
+        }
+    }
+
+    private var verdictHeadline: String {
+        if !store.isConnected { return "OFFLINE — BELUM TERHUBUNG" }
+        if !store.autoTuneEngine.isReady { return "JALANKAN GET MAP ECU DULU" }
+        if !store.autoTuneRecording { return "SIAP MEREKAM AFR" }
+        guard let v = store.autoTuneLastVerdict else { return "MENUNGGU LIVE DATA" }
+        return v == .recorded ? "MEREKAM AFR STABIL" : "TIDAK DIREKAM: \(v.label.uppercased())"
+    }
+
+    private var verdictColor: Color {
+        if !store.isConnected { return JukenTheme.textSecondary }
+        if !store.autoTuneEngine.isReady { return JukenTheme.amber }
+        if !store.autoTuneRecording { return JukenTheme.cyan }
+        return store.autoTuneLastVerdict == .recorded ? JukenTheme.green : JukenTheme.amber
+    }
+
+    private func quickMetric(_ title: String, _ val: String, _ color: Color) -> some View {
+        VStack(spacing: 1) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundColor(JukenTheme.textMuted)
+            Text(val)
+                .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Pengaturan Parameter Auto Tune
+
+    private var settingsDisclosureCard: some View {
+        let s = store.autoTuneSettings
+        return JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showSettings.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Label("PENGATURAN TARGET AFR & FILTER", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                            .foregroundColor(JukenTheme.cyan)
+                        Spacer()
+                        Text("\(JukenFormat.fixed1(s.targetLowTps))→\(JukenFormat.fixed1(s.targetWot)) · ±\(Int(s.maxStepPct.rounded()))%")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(JukenTheme.textSecondary)
+                        Image(systemName: showSettings ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(JukenTheme.textSecondary)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if showSettings {
+                    Divider().background(JukenTheme.border)
+                    VStack(spacing: 8) {
+                        paramRow("Target AFR Gas Kecil", val: JukenFormat.fixed1(s.targetLowTps), accent: JukenTheme.cyan) {
+                            editSpec = NumericEditSpec(
+                                title: "TARGET AFR GAS KECIL",
+                                subtitle: "Dipakai saat TPS 0% bila Target AFR di map bernilai 0",
+                                unit: "AFR",
+                                initialValue: s.targetLowTps,
+                                minValue: 11.5,
+                                maxValue: 15.0,
+                                decimals: 1
+                            ) { v in store.updateAutoTuneSettings { $0.targetLowTps = v } }
+                        }
+                        paramRow("Target AFR Gas Penuh (WOT)", val: JukenFormat.fixed1(s.targetWot), accent: JukenTheme.amber) {
+                            editSpec = NumericEditSpec(
+                                title: "TARGET AFR GAS PENUH",
+                                subtitle: "Dipakai saat TPS 100% bila Target AFR di map bernilai 0",
+                                unit: "AFR",
+                                initialValue: s.targetWot,
+                                minValue: 11.5,
+                                maxValue: 14.0,
+                                decimals: 1
+                            ) { v in store.updateAutoTuneSettings { $0.targetWot = v } }
+                        }
+                        paramRow("Suhu Mesin Minimal (EOT)", val: "\(Int(s.minEotC.rounded())) °C", accent: JukenTheme.green) {
+                            editSpec = NumericEditSpec(
+                                title: "SUHU MESIN MINIMAL",
+                                subtitle: "Paket AFR di bawah suhu ini tidak direkam",
+                                unit: "°C",
+                                initialValue: s.minEotC,
+                                minValue: 40,
+                                maxValue: 110,
+                                decimals: 0
+                            ) { v in store.updateAutoTuneSettings { $0.minEotC = v.rounded() } }
+                        }
+                        paramRow("Sampel Minimal per Sel", val: "\(s.minSamples)", accent: JukenTheme.purple) {
+                            editSpec = NumericEditSpec(
+                                title: "SAMPEL MINIMAL PER SEL",
+                                subtitle: "Jumlah paket stabil minimal sebelum sel diberi saran",
+                                unit: "sampel",
+                                initialValue: Double(s.minSamples),
+                                minValue: 3,
+                                maxValue: 200,
+                                decimals: 0
+                            ) { v in store.updateAutoTuneSettings { $0.minSamples = Int(v.rounded()) } }
+                        }
+                        paramRow("Batas Perubahan per Putaran", val: "\(Int(s.maxStepPct.rounded())) %", accent: JukenTheme.red) {
+                            editSpec = NumericEditSpec(
+                                title: "BATAS PERUBAHAN BENSIN",
+                                subtitle: "Koreksi maksimal Fuel Correction per putaran Auto Tune",
+                                unit: "%",
+                                initialValue: s.maxStepPct,
+                                minValue: 1,
+                                maxValue: 10,
+                                decimals: 0
+                            ) { v in store.updateAutoTuneSettings { $0.maxStepPct = v.rounded() } }
+                        }
+
+                        Toggle(isOn: Binding(
+                            get: { store.autoTuneSettings.fillEmpty },
+                            set: { v in store.updateAutoTuneSettings { $0.fillEmpty = v } }
+                        )) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Perkirakan sel kosong di sekitarnya (~)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(JukenTheme.textPrimary)
+                                Text("Jangkauan maks 3 baris TPS / 1500 RPM, pengurangan bensin dibatasi 2%.")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(JukenTheme.textMuted)
+                            }
+                        }
+                        .tint(JukenTheme.amber)
+                    }
+                }
+            }
+        }
+    }
+
+    private func paramRow(_ label: String, val: String, accent: Color, onTap: @escaping () -> Void) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(JukenTheme.textPrimary)
+            Spacer()
+            EditableValuePill(text: val, isEditable: true, fontSize: 12, accent: accent, onTap: onTap)
+        }
+    }
+
+    // MARK: - Tabel 21x61 Canvas + Inspektor Sel
+
+    private func tableAndInspectorCard(
+        suggestions: [AutoTuneSuggestion?],
+        counts: (measured: Int, estimated: Int)
+    ) -> some View {
+        let cols = visibleCols
+        let totalW = tpsHeaderW + CGFloat(cols) * cellW
+        let totalH = rpmHeaderH + CGFloat(JukenAxes.rows) * cellH
+        let mapMatches = store.autoTuneEngine.matchesMap(b2Crc: store.ecuMap.crcB2)
+        let liveCell: (Int, Int)? = (store.isConnected && store.live.rpm >= 1000)
+            ? (store.live.activeTpsRow, store.live.activeRpmCol)
+            : nil
+
+        return JukenCard(padding: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Picker("Tabel", selection: $tableMode) {
+                        ForEach(AutoTuneTableMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Button {
+                        showFull16k.toggle()
+                    } label: {
+                        Text(showFull16k ? "16K" : "11K")
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(showFull16k ? JukenTheme.amber.opacity(0.22) : JukenTheme.surfaceElevated)
+                            .foregroundColor(showFull16k ? JukenTheme.amber : JukenTheme.textSecondary)
+                            .overlay(Capsule().stroke(showFull16k ? JukenTheme.amber : JukenTheme.border, lineWidth: 1))
+                            .clipShape(Capsule())
+                    }
+                }
+
+                Text(tableLegendText(mapMatches: mapMatches, counts: counts))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(JukenTheme.textSecondary)
+
+                ScrollView([.horizontal, .vertical]) {
+                    Canvas { ctx, _ in
+                        ctx.fill(Path(CGRect(x: 0, y: 0, width: totalW, height: totalH)), with: .color(JukenTheme.bg))
+
+                        let corner = CGRect(x: 0, y: 0, width: tpsHeaderW - 1, height: rpmHeaderH - 1)
+                        ctx.fill(Path(corner), with: .color(JukenTheme.surfaceElevated))
+                        ctx.draw(
+                            Text("TPS").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundColor(JukenTheme.amber),
+                            at: CGPoint(x: corner.midX, y: corner.midY)
+                        )
+
+                        for c in 0..<cols {
+                            let x = tpsHeaderW + CGFloat(c) * cellW
+                            let rRect = CGRect(x: x, y: 0, width: cellW - 1, height: rpmHeaderH - 1)
+                            let isLiveC = liveCell?.1 == c
+                            ctx.fill(Path(rRect), with: .color(isLiveC ? JukenTheme.amber.opacity(0.28) : JukenTheme.surfaceElevated))
+                            ctx.draw(
+                                Text("\(JukenAxes.rpm[c])")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(isLiveC ? JukenTheme.amber : JukenTheme.textSecondary),
+                                at: CGPoint(x: rRect.midX, y: rRect.midY)
+                            )
+                        }
+
+                        for r in 0..<JukenAxes.rows {
+                            let y = rpmHeaderH + CGFloat(r) * cellH
+                            let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
+                            let isLiveR = liveCell?.0 == r
+                            ctx.fill(Path(hRect), with: .color(isLiveR ? JukenTheme.amber.opacity(0.28) : JukenTheme.surfaceElevated))
+                            ctx.draw(
+                                Text("\(JukenAxes.tps[r])%")
+                                    .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(isLiveR ? JukenTheme.amber : JukenTheme.textSecondary),
+                                at: CGPoint(x: hRect.midX, y: hRect.midY)
+                            )
+
+                            for c in 0..<cols {
+                                let x = tpsHeaderW + CGFloat(c) * cellW
+                                let cRect = CGRect(x: x, y: y, width: cellW - 1, height: cellH - 1)
+                                let look = cellAppearance(row: r, col: c, suggestions: suggestions)
+                                ctx.fill(Path(cRect), with: .color(look.fill))
+                                if !look.text.isEmpty {
+                                    ctx.draw(
+                                        Text(look.text)
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .foregroundColor(.white),
+                                        at: CGPoint(x: cRect.midX, y: cRect.midY)
+                                    )
+                                }
+                                if r == selectedRow && c == selectedCol {
+                                    ctx.stroke(Path(cRect.insetBy(dx: 0.8, dy: 0.8)), with: .color(JukenTheme.cyan), lineWidth: 1.6)
+                                }
+                                if liveCell?.0 == r && liveCell?.1 == c {
+                                    ctx.stroke(Path(cRect.insetBy(dx: 1.0, dy: 1.0)), with: .color(JukenTheme.amber), lineWidth: 2.0)
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: totalW, height: totalH)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onEnded { val in
+                                let col = Int((val.location.x - tpsHeaderW) / cellW)
+                                let row = Int((val.location.y - rpmHeaderH) / cellH)
+                                if row >= 0 && row < JukenAxes.rows && col >= 0 && col < cols {
+                                    selectedRow = row
+                                    selectedCol = col
+                                }
+                            }
+                    )
+                }
+                .frame(height: 310)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.border, lineWidth: 1))
+
+                selectedCellInspector(suggestions: suggestions)
+            }
+        }
+    }
+
+    private func selectedCellInspector(suggestions: [AutoTuneSuggestion?]) -> some View {
+        let r = selectedRow
+        let c = selectedCol
+        let stat = store.autoTuneEngine.cell(row: r, col: c)
+        let target = store.autoTuneSettings.targetAfr(in: store.ecuMap, row: r, col: c)
+        let idx = r * JukenAxes.cols + c
+        let sugg = idx < suggestions.count ? suggestions[idx] : nil
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("SEL TPS \(JukenAxes.tps[r])% · \(JukenAxes.rpm[c]) RPM")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .foregroundColor(JukenTheme.cyan)
+                Spacer()
+                Text("Target AFR \(JukenFormat.fixed1(target))")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(JukenTheme.textSecondary)
+            }
+
+            if stat.count > 0 {
+                Text("AFR rata-rata \(JukenFormat.fixed2(stat.mean)) (±\(JukenFormat.fixed2(stat.stdDev)), \(stat.count) sampel)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(stat.isUsable(minSamples: store.autoTuneSettings.minSamples) ? JukenTheme.green : JukenTheme.amber)
+            } else {
+                Text("Belum ada sampel stabil di sel ini.")
+                    .font(.system(size: 11))
+                    .foregroundColor(JukenTheme.textMuted)
+            }
+
+            if let g = sugg {
+                let kindLbl = g.estimated ? "perkiraan ~" : "terukur"
+                Text("Saran Fuel Correction: \(signedPct(g.oldPct)) → \(signedPct(g.newPct)) (\(kindLbl))")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(g.newPct == g.oldPct ? JukenTheme.green : JukenTheme.amber)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(JukenTheme.surfaceElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func tableLegendText(mapMatches: Bool, counts: (measured: Int, estimated: Int)) -> String {
+        switch tableMode {
+        case .afr:
+            return "Hijau = sesuai target, merah = terlalu kering, biru = terlalu basah, abu-abu = sampel kurang / belum stabil."
+        case .suggestion:
+            if store.autoTuneEngine.totalSamples > 0 && !mapMatches {
+                return "Map ECU saat ini bukan map waktu rekaman. Jalankan GET MAP lagi."
+            }
+            return "\(counts.measured) sel dari pengukuran, \(counts.estimated) sel perkiraan (tanda ~, warna redup)."
+        case .samples:
+            return "Hijau = memenuhi sampel minimal & stabil, abu-abu = masih kurang atau simpangan AFR > 0.8."
+        }
+    }
+
+    private func cellAppearance(row: Int, col: Int, suggestions: [AutoTuneSuggestion?]) -> (fill: Color, text: String) {
+        let emptyBg = Color(red: 0.078, green: 0.114, blue: 0.188)
+        let slateBg = Color(red: 0.20, green: 0.255, blue: 0.333)
+        let stat = store.autoTuneEngine.cell(row: row, col: col)
+        let usable = stat.isUsable(minSamples: store.autoTuneSettings.minSamples)
+
+        switch tableMode {
+        case .afr:
+            guard stat.count > 0 else { return (emptyBg, "") }
+            let target = store.autoTuneSettings.targetAfr(in: store.ecuMap, row: row, col: col)
+            let errPct = target > 0.1 ? (stat.mean / target - 1.0) * 100.0 : 0.0
+            let fill = usable ? autoTuneErrorColor(errPct) : slateBg
+            return (fill, JukenFormat.fixed1(stat.mean))
+
+        case .samples:
+            guard stat.count > 0 else { return (emptyBg, "") }
+            let fill = usable ? Color(red: 0.082, green: 0.502, blue: 0.239) : slateBg
+            return (fill, "\(stat.count)")
+
+        case .suggestion:
+            let idx = row * JukenAxes.cols + col
+            guard idx < suggestions.count, let s = suggestions[idx] else {
+                return (emptyBg, "")
+            }
+            let base = autoTuneErrorColor(Double(s.newPct - s.oldPct))
+            if s.estimated {
+                return (base.opacity(0.45), "~\(signedNum(s.newPct))")
+            } else {
+                return (base, signedNum(s.newPct))
+            }
+        }
+    }
+
+    /// Positif = terlalu kering / tambah bensin (merah), negatif = terlalu basah / kurangi (biru).
+    private func autoTuneErrorColor(_ pct: Double) -> Color {
+        let t = min(1.0, abs(pct) / 8.0)
+        let gR = 0.082, gG = 0.502, gB = 0.239
+        if pct > 0 {
+            return Color(
+                red: gR + (0.863 - gR) * t,
+                green: gG + (0.149 - gG) * t,
+                blue: gB + (0.149 - gB) * t
+            )
+        } else {
+            return Color(
+                red: gR + (0.145 - gR) * t,
+                green: gG + (0.388 - gG) * t,
+                blue: gB + (0.922 - gB) * t
+            )
+        }
+    }
+
+    private func countChangedSuggestions(_ list: [AutoTuneSuggestion?]) -> (measured: Int, estimated: Int) {
+        var m = 0
+        var e = 0
+        for item in list {
+            guard let s = item, s.newPct != s.oldPct else { continue }
+            if s.estimated { e += 1 } else { m += 1 }
+        }
+        return (m, e)
+    }
+
+    private func signedNum(_ v: Int) -> String {
+        v >= 0 ? "+\(v)" : "\(v)"
+    }
+
+    private func signedPct(_ v: Int) -> String {
+        "\(signedNum(v))%"
+    }
+}
+
+// MARK: - Modal Konfirmasi Keamanan Kirim Fuel Correction (#B2#) ke ECU
+
+struct AutoTuneWriteConfirmSheet: View {
+    @EnvironmentObject private var store: JukenStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmRunningEngine: Bool = false
+
+    private var diffSummary: (count: Int, minDelta: Int, maxDelta: Int) {
+        var count = 0
+        var minD = 0
+        var maxD = 0
+        for i in 0..<JukenAxes.cellCount {
+            let d = store.fileMap.fuelCorrection[i] - store.ecuMap.fuelCorrection[i]
+            if d != 0 {
+                count += 1
+                if d < minD { minD = d }
+                if d > maxD { maxD = d }
+            }
+        }
+        return (count, minD, maxD)
+    }
+
+    var body: some View {
+        let sum = diffSummary
+        let engineRunning = store.live.rpm >= 300
+        let rpmTooHigh = !store.isSafeRpmForWrite
+        let coreMismatch = store.live.ecuCore != 0 && store.ecuLoadedCore != 0 && store.live.ecuCore != store.ecuLoadedCore
+        let canSend = store.isConnected
+            && sum.count > 0
+            && !rpmTooHigh
+            && !coreMismatch
+            && (!engineRunning || confirmRunningEngine)
+            && !store.isWritingEcu
+
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                JukenCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("RINGKASAN KIRIM FUEL CORRECTION (#B2#)", systemImage: "checkmark.shield.fill")
+                            .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                            .foregroundColor(JukenTheme.amber)
+
+                        infoLine("Target Core ECU", "Core \(store.ecuLoadedCore > 0 ? "\(store.ecuLoadedCore)" : "-") (Live: \(store.ecuCoreLabel))")
+                        infoLine("Sel Fuel Correction Berubah", "\(sum.count) sel")
+                        infoLine("Rentang Koreksi", "\(formatSignedPct(sum.minDelta)) s/d \(formatSignedPct(sum.maxDelta))")
+                        infoLine("Tabel Lain (Base/Ign/Inj)", "TIDAK DIUBAH (100% utuh)")
+                        infoLine("RPM Saat Ini", "\(store.live.rpm) RPM")
+                    }
+                }
+
+                if coreMismatch {
+                    warningBox("Core aktif ECU (\(store.live.ecuCore)) berbeda dengan Core saat GET MAP (\(store.ecuLoadedCore)). Pengiriman ditolak demi keamanan.", color: JukenTheme.red)
+                } else if rpmTooHigh {
+                    warningBox("RPM di atas 2800. Lepas gas ke langsam atau matikan mesin (kontak ON) sebelum menulis ECU.", color: JukenTheme.red)
+                } else if engineRunning {
+                    JukenCard(padding: 12) {
+                        Toggle(isOn: $confirmRunningEngine) {
+                            Text("Mesin sedang hidup (\(store.live.rpm) RPM). Saya mengerti dan tetap izinkan penulisan Fuel Correction.")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(JukenTheme.amber)
+                        }
+                        .tint(JukenTheme.amber)
+                    }
+                }
+
+                Text("Proses tulis melewati verifikasi PIN ESP32-S3 v5 dan STM32 CRC-32. Setelah berhasil, data sampel AFR Auto Tune otomatis direset agar siap untuk putaran berikutnya.")
+                    .font(.system(size: 11))
+                    .foregroundColor(JukenTheme.textSecondary)
+
+                Spacer()
+
+                HStack(spacing: 10) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("BATAL")
+                            .font(.system(size: 13, weight: .heavy))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(JukenTheme.surfaceElevated)
+                            .foregroundColor(JukenTheme.textSecondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    Button {
+                        let allowRun = confirmRunningEngine
+                        dismiss()
+                        Task {
+                            await store.writeAutoTuneFuelCorrectionToEcu(allowEngineRunning: allowRun)
+                        }
+                    } label: {
+                        Text("KIRIM B2 KE ECU")
+                            .font(.system(size: 13, weight: .black))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(canSend ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                            .foregroundColor(canSend ? .black : JukenTheme.textMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .disabled(!canSend)
+                }
+            }
+            .padding(14)
+            .background(JukenTheme.bg.ignoresSafeArea())
+            .navigationTitle("Konfirmasi Tulis ECU")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Tutup") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func infoLine(_ k: String, _ v: String) -> some View {
+        HStack {
+            Text(k)
+                .font(.system(size: 11.5))
+                .foregroundColor(JukenTheme.textSecondary)
+            Spacer()
+            Text(v)
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundColor(JukenTheme.textPrimary)
+        }
+    }
+
+    private func formatSignedPct(_ v: Int) -> String {
+        v >= 0 ? "+\(v)%" : "\(v)%"
+    }
+
+    private func warningBox(_ text: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(color)
+            Text(text)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(color)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.14))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.45), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}

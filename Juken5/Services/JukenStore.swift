@@ -162,6 +162,23 @@ final class JukenStore: ObservableObject {
     private var pinPromptContinuation: CheckedContinuation<String?, Never>? = nil
     private var lastAuthStateAllowed: Bool = false
 
+    // Auto Tune AFR (Porting Juken PC v0.5) — array besar non-@Published agar bebas badai CoW 15 Hz
+    @Published private(set) var autoTuneRevision: Int = 0
+    @Published var autoTuneRecording: Bool = false
+    @Published var autoTuneSettings: AutoTuneSettings = AutoTuneSettings()
+    @Published private(set) var autoTuneLastVerdict: AutoTuneVerdict? = nil
+    @Published private(set) var autoTuneUndoFuelCorrection: [Int]? = nil
+    @Published private(set) var ecuLoadedCore: Int = 0
+    private(set) var autoTuneEngine: AutoTuneEngine = AutoTuneEngine()
+    private let autoTuneStartMonotonic: TimeInterval = ProcessInfo.processInfo.systemUptime
+
+    // Kontrol Emoticon GIF Layar Bulat GC9A01 (ESP32-S3)
+    @Published var companionConfig: CompanionGifConfig = CompanionGifConfig()
+    @Published var companionFirmwareStatus: CompanionFirmwareLinkStatus = .unknown
+    @Published var isSyncingCompanion: Bool = false
+    @Published var lastCompanionPreviewGif: String = "mac_dinh.gif"
+    @Published var lastCompanionPreviewLabel: String = "Langsam Normal"
+
     private var lastReportedCalCrc: UInt32? = nil
     private var lastReportedMapCrc: UInt32? = nil
     private var lastWriteDoneCrc: UInt32? = nil
@@ -252,6 +269,7 @@ final class JukenStore: ObservableObject {
         self.ecuMapStats = MapSummaryStats.compute(from: ecuMap)
         self.fileMapStats = MapSummaryStats.compute(from: fileMap)
 
+        loadAutoTuneAndCompanionPrefs()
         setupWiFiCallbacks()
         setupBLECallbacks()
         ensureDefaultMapPresets()
@@ -595,11 +613,18 @@ final class JukenStore: ObservableObject {
             assembler.reset()
             // Firmware v5 mengikat otorisasi ke koneksi: kanal baru = cek ulang
             espWriteAuth = .unknown
+            companionFirmwareStatus = .unknown
         }
 
         if next == .none {
             stopKeepAlive()
             resetLiveTelemetry()
+            autoTuneEngine.unconfirm()
+            if autoTuneRecording {
+                autoTuneRecording = false
+                autoTuneEngine.recording = false
+            }
+            autoTuneRevision &+= 1
             if channelChanged {
                 failAllWaiters("Koneksi terputus")
             }
@@ -681,6 +706,7 @@ final class JukenStore: ObservableObject {
         sendCommand("@ESP:TIME;\(Int64(Date().timeIntervalSince1970 * 1000))", log: false)
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
+        sendCommand("@ESP:GIF_STATUS", log: false)
 
         sendCommand("1616")
         let gotGreeting = (try? await waitForToken("9616", timeoutSec: 1.5)) != nil
@@ -752,6 +778,10 @@ final class JukenStore: ObservableObject {
             ecuMap.name = "\(ecuMap.ecuModelName) (Data ECU)"
             ecuMap.updatedAt = Date()
             hasLoadedEcuMap = true
+            ecuLoadedCore = activeCore
+            autoTuneEngine.bind(key: AutoTuneMapKey(core: activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
+            autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            autoTuneRevision &+= 1
             activeSource = .ecuData
 
             var autoLockedBackup = false
@@ -956,6 +986,16 @@ final class JukenStore: ObservableObject {
         }
 
         let trailUpdated = recordLiveTrailSample(using: next)
+        let autoTuneUpdated = autoTuneEngine.onTelemetry(
+            next,
+            timestampSec: ProcessInfo.processInfo.systemUptime - autoTuneStartMonotonic
+        )
+        if autoTuneUpdated {
+            if autoTuneLastVerdict != autoTuneEngine.lastVerdict {
+                autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            }
+            autoTuneRevision &+= 1
+        }
         if next != live {
             live = next
         } else if trailUpdated {
@@ -1254,6 +1294,25 @@ final class JukenStore: ObservableObject {
             rejectWaiter("W_ACK", message: errText)
             rejectWaiter("W_DONE", message: errText)
             showToast("Gagal Tulis ECU: \(errText)")
+        case "GIF_STATUS":
+            let f = arg.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            if f.count >= 1, let mode = CompanionDisplayMode(rawValue: f[0].uppercased()) {
+                companionConfig.displayMode = mode
+            }
+            if f.count >= 2, let tint = CompanionTintOption(rawValue: f[1].uppercased()) {
+                companionConfig.tint = tint
+            }
+            let activeGif = f.count >= 3 && !f[2].isEmpty ? f[2] : lastCompanionPreviewGif
+            lastCompanionPreviewGif = activeGif
+            companionFirmwareStatus = .supported(activeGif: activeGif)
+            saveCompanionConfig()
+            resolveWaiter("GIF_STATUS")
+        case "GIF_OK":
+            let clean = arg.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                companionFirmwareStatus = .supported(activeGif: clean)
+            }
+            resolveWaiter("GIF_OK")
         default:
             break
         }
@@ -1267,6 +1326,7 @@ final class JukenStore: ObservableObject {
         sendCommand("@ESP:TIME;\(Int64(Date().timeIntervalSince1970 * 1000))", log: false)
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
+        sendCommand("@ESP:GIF_STATUS", log: false)
     }
 
     func setEspHardwareRadioMode(_ modeCode: String) {
@@ -1626,6 +1686,10 @@ final class JukenStore: ObservableObject {
             shortcutState = ShortcutActiveState()
             persistShortcutState(shortcutState)
             hasLoadedEcuMap = true
+            ecuLoadedCore = hit.core
+            autoTuneEngine.bind(key: AutoTuneMapKey(core: hit.core, b1Crc: hit.c1, b2Crc: hit.c2))
+            autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            autoTuneRevision &+= 1
             getMapProgress = 1.0
             getMapStatusText = "BACKUP TERKUNCI DI CORE \(hit.core)"
             showToast("Backup map harian Core \(hit.core) tersimpan di iPhone")
@@ -1849,6 +1913,12 @@ final class JukenStore: ObservableObject {
         }
 
         isWritingEcu = true
+        autoTuneEngine.unconfirm()
+        if autoTuneRecording {
+            autoTuneRecording = false
+            autoTuneEngine.recording = false
+        }
+        autoTuneRevision &+= 1
         writeProgress = 0.03
         writeStatusText = "Menyiapkan perubahan..."
         stopKeepAlive()
@@ -1900,6 +1970,10 @@ final class JukenStore: ObservableObject {
 
             ecuMapStats = MapSummaryStats.compute(from: ecuMap)
             crcVerified = true
+            ecuLoadedCore = golden.activeCore
+            autoTuneEngine.bind(key: AutoTuneMapKey(core: golden.activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
+            autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            autoTuneRevision &+= 1
             persistShortcutState(shortcutState)
             writeProgress = 1.0
             writeStatusText = "SHORTCUT AKTIF DAN TERVERIFIKASI"
@@ -1932,6 +2006,12 @@ final class JukenStore: ObservableObject {
         let b2Payload = golden.rawB2.subdata(in: 4..<(4 + JukenBinaryCodec.b2PayloadSize))
 
         isWritingEcu = true
+        autoTuneEngine.unconfirm()
+        if autoTuneRecording {
+            autoTuneRecording = false
+            autoTuneEngine.recording = false
+        }
+        autoTuneRevision &+= 1
         writeProgress = 0.04
         writeStatusText = "Memulihkan Map Harian Asli ke ECU..."
         stopKeepAlive()
@@ -1963,6 +2043,10 @@ final class JukenStore: ObservableObject {
 
             ecuMapStats = MapSummaryStats.compute(from: ecuMap)
             crcVerified = true
+            ecuLoadedCore = golden.activeCore
+            autoTuneEngine.bind(key: AutoTuneMapKey(core: golden.activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
+            autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            autoTuneRevision &+= 1
             let clean = ShortcutActiveState()
             shortcutState = clean
             persistShortcutState(clean)
@@ -2108,5 +2192,316 @@ final class JukenStore: ObservableObject {
 
     private static func nowTimeStr() -> String {
         traceTimeFormatter.string(from: Date())
+    }
+
+    // MARK: - Auto Tune AFR & Keamanan Tulis B2 (Porting Juken PC v0.4 / v0.5)
+
+    private static let autoTuneSettingsKey = "juken5_autotune_settings_v1"
+    private static let companionConfigKey = "juken5_companion_gif_config_v1"
+
+    private func loadAutoTuneAndCompanionPrefs() {
+        let dec = JSONDecoder()
+        if let d = UserDefaults.standard.data(forKey: Self.autoTuneSettingsKey),
+           let s = try? dec.decode(AutoTuneSettings.self, from: d) {
+            autoTuneSettings = s
+            autoTuneEngine.settings = s
+        }
+        if let d = UserDefaults.standard.data(forKey: Self.companionConfigKey),
+           let cfg = try? dec.decode(CompanionGifConfig.self, from: d) {
+            companionConfig = cfg
+            lastCompanionPreviewGif = cfg.gifFile(for: .normal)
+        }
+    }
+
+    private func saveAutoTuneSettings() {
+        if let d = try? JSONEncoder().encode(autoTuneSettings) {
+            UserDefaults.standard.set(d, forKey: Self.autoTuneSettingsKey)
+        }
+    }
+
+    private func saveCompanionConfig() {
+        if let d = try? JSONEncoder().encode(companionConfig) {
+            UserDefaults.standard.set(d, forKey: Self.companionConfigKey)
+        }
+    }
+
+    func updateAutoTuneSettings(_ mutate: (inout AutoTuneSettings) -> Void) {
+        mutate(&autoTuneSettings)
+        autoTuneEngine.settings = autoTuneSettings
+        saveAutoTuneSettings()
+        autoTuneRevision &+= 1
+    }
+
+    func toggleAutoTuneRecording() {
+        if autoTuneRecording {
+            autoTuneRecording = false
+            autoTuneEngine.recording = false
+            autoTuneRevision &+= 1
+            showToast("Rekam Auto Tune AFR dihentikan")
+            return
+        }
+        guard isConnected else {
+            showToast("Sambungkan iPhone ke ESP32-S3 terlebih dahulu")
+            return
+        }
+        guard autoTuneEngine.isReady else {
+            showToast("Jalankan GET MAP dulu agar Auto Tune terikat pada map ECU aktif")
+            return
+        }
+        autoTuneRecording = true
+        autoTuneEngine.recording = true
+        autoTuneRevision &+= 1
+        showToast("Auto Tune AFR mulai merekam di latar belakang")
+    }
+
+    func clearAutoTuneData() {
+        autoTuneEngine.clear()
+        autoTuneLastVerdict = nil
+        autoTuneRevision &+= 1
+        showToast("Data sampel Auto Tune dihapus")
+    }
+
+    func autoTuneSuggestions() -> [AutoTuneSuggestion?] {
+        guard autoTuneEngine.matchesMap(b2Crc: ecuMap.crcB2) else { return [] }
+        return autoTuneEngine.suggestions(for: ecuMap)
+    }
+
+    func autoTuneExportCSV() -> String {
+        autoTuneEngine.exportCSV(for: ecuMap)
+    }
+
+    var pendingAutoTuneFuelDiffCount: Int {
+        guard hasLoadedEcuMap, ecuMap.rawB2?.count == JukenBinaryCodec.b2FrameSize else { return 0 }
+        var diff = 0
+        for i in 0..<JukenAxes.cellCount where fileMap.fuelCorrection[i] != ecuMap.fuelCorrection[i] {
+            diff += 1
+        }
+        return diff
+    }
+
+    /// Menerapkan saran Auto Tune hanya ke tabel Fuel Correction di FILE DATA (tidak mengirim otomatis ke ECU).
+    @discardableResult
+    func applyAutoTuneSuggestionsToFileData() -> Int {
+        guard hasLoadedEcuMap, autoTuneEngine.matchesMap(b2Crc: ecuMap.crcB2) else {
+            showToast("Map ECU tidak cocok dengan rekaman Auto Tune. Jalankan GET MAP ulang.")
+            return 0
+        }
+
+        // Simpan snapshot sebelumnya agar selalu bisa diurungkan 1 klik
+        autoTuneUndoFuelCorrection = fileMap.fuelCorrection
+
+        // Bila FILE DATA belum diselaraskan dengan map ECU aktif, jadikan salinan ECU sebagai dasar
+        if fileMap.rawB2 == nil || fileMap.crcB1 != ecuMap.crcB1 {
+            var baseCopy = ecuMap
+            baseCopy.name = "\(ecuMap.ecuModelName) (Auto Tune)"
+            baseCopy.updatedAt = Date()
+            fileMap = baseCopy
+        }
+
+        let changed = autoTuneEngine.apply(ecuMap: ecuMap, into: &fileMap)
+        if changed == 0 {
+            showToast("Semua sel sudah sesuai target atau sudah diterapkan sebelumnya")
+            return 0
+        }
+
+        fileMapStats = MapSummaryStats.compute(from: fileMap)
+        fileMapCrcDirty = false
+        JukenBinaryCodec.refreshCRCs(&fileMap)
+        activeSource = .fileData
+        autoTuneRevision &+= 1
+        showToast("Saran diterapkan ke \(changed) sel Fuel Correction di FILE DATA. Belum dikirim ke ECU.")
+        return changed
+    }
+
+    func undoAutoTuneApply() {
+        guard let prev = autoTuneUndoFuelCorrection, prev.count == JukenAxes.cellCount else { return }
+        fileMap.fuelCorrection = prev
+        fileMap.updatedAt = Date()
+        fileMapStats = MapSummaryStats.compute(from: fileMap)
+        fileMapCrcDirty = false
+        JukenBinaryCodec.refreshCRCs(&fileMap)
+        autoTuneUndoFuelCorrection = nil
+        autoTuneRevision &+= 1
+        showToast("Penerapan saran Auto Tune diurungkan")
+    }
+
+    /// Mengirim perubahan Fuel Correction (#B2#) hasil Auto Tune ke ECU dengan pemeriksaan keamanan penuh
+    /// (Core aktif == Core GET MAP, RPM <= 2800, persetujuan mesin hidup, otorisasi PIN v5, verifikasi STM32 CRC-32).
+    func writeAutoTuneFuelCorrectionToEcu(allowEngineRunning: Bool) async {
+        guard isConnected else {
+            showToast("Sambungkan iPhone ke ESP32-S3 terlebih dahulu")
+            return
+        }
+        guard !isWritingEcu && !isGettingMap else { return }
+        guard hasLoadedEcuMap, let rawB2 = ecuMap.rawB2, rawB2.count == JukenBinaryCodec.b2FrameSize else {
+            showToast("Jalankan GET MAP dulu sebelum mengirim Fuel Correction ke ECU")
+            return
+        }
+        guard ecuLoadedCore == 1 || ecuLoadedCore == 2 else {
+            showToast("Core saat GET MAP belum tercatat. Jalankan GET MAP ulang.")
+            return
+        }
+        guard isSafeRpmForWrite else {
+            showToast("RPM terlalu tinggi (> 2800). Turunkan ke langsam atau matikan mesin sebelum tulis ECU.")
+            return
+        }
+        if live.rpm >= 300 && !allowEngineRunning {
+            showToast("Mesin sedang hidup. Centang persetujuan mesin hidup pada konfirmasi sebelum mengirim.")
+            return
+        }
+
+        guard let liveCore = await resolveActiveCore() else {
+            showToast("Core aktif ECU belum terbaca. Tunggu data live tampil lalu coba lagi.")
+            return
+        }
+        guard liveCore == ecuLoadedCore else {
+            showToast("Core aktif ECU (\(liveCore)) berbeda dengan Core saat GET MAP (\(ecuLoadedCore)). Pengiriman ditolak.")
+            return
+        }
+
+        let patched = JukenBinaryCodec.buildFuelCorrectionPatchedB2(
+            from: rawB2,
+            fuelCorrection: fileMap.fuelCorrection
+        )
+        guard patched.changedCells > 0 else {
+            showToast("Tidak ada perubahan Fuel Correction yang perlu dikirim ke ECU")
+            return
+        }
+
+        isWritingEcu = true
+        autoTuneEngine.unconfirm()
+        if autoTuneRecording {
+            autoTuneRecording = false
+            autoTuneEngine.recording = false
+        }
+        autoTuneRevision &+= 1
+        writeProgress = 0.04
+        writeStatusText = "Menyiapkan pengiriman \(patched.changedCells) sel Fuel Correction..."
+        stopKeepAlive()
+
+        defer {
+            isWritingEcu = false
+            startKeepAlive()
+            recomputeActiveChannel(triggerHandshakeIfNeeded: false)
+        }
+
+        do {
+            try await transmitStagedBlockToEsp(
+                tag: "B2",
+                payload: patched.payload,
+                expectedCrc: patched.crc,
+                progressStart: 0.05,
+                progressSpan: 0.93
+            )
+            _ = JukenBinaryCodec.decodeB2(patched.frame, into: &ecuMap)
+            ecuMapStats = MapSummaryStats.compute(from: ecuMap)
+            crcVerified = true
+            autoTuneUndoFuelCorrection = nil
+            // Ikat ke CRC B2 baru -> otomatis bersihkan sampel AFR map lama untuk putaran Auto Tune berikutnya
+            autoTuneEngine.bind(key: AutoTuneMapKey(core: ecuLoadedCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
+            autoTuneLastVerdict = nil
+            autoTuneRevision &+= 1
+
+            writeProgress = 1.0
+            writeStatusText = "FUEL CORRECTION B2 BERHASIL DITULIS"
+            showToast("\(patched.changedCells) sel Fuel Correction berhasil ditulis ke Core \(ecuLoadedCore). Sampel AFR direset untuk putaran berikutnya.")
+        } catch {
+            sendCommand("@ESP:W_ABORT", log: false)
+            writeStatusText = "Gagal Tulis B2: \(error.localizedDescription)"
+            showToast("Gagal mengirim Fuel Correction: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Kontrol Emoticon GIF Layar Bulat GC9A01 (Protokol @ESP:GIF_*)
+
+    func setCompanionDisplayMode(_ mode: CompanionDisplayMode) {
+        companionConfig.displayMode = mode
+        saveCompanionConfig()
+        if isConnected {
+            sendCommand("@ESP:GIF_MODE;\(mode.rawValue)", log: true)
+        }
+        showToast("Mode layar bulat: \(mode.title)")
+    }
+
+    func setCompanionTint(_ tint: CompanionTintOption) {
+        companionConfig.tint = tint
+        saveCompanionConfig()
+        if isConnected {
+            sendCommand("@ESP:GIF_TINT;\(tint.rawValue)", log: true)
+        }
+        showToast("Warna tint GIF: \(tint.label)")
+    }
+
+    func setCompanionMapping(condition: CompanionConditionId, gifFile: String) {
+        companionConfig.setGifFile(gifFile, for: condition)
+        saveCompanionConfig()
+        lastCompanionPreviewGif = gifFile
+        lastCompanionPreviewLabel = condition.title
+        if isConnected {
+            sendCommand("@ESP:GIF_MAP;\(condition.rawValue);\(gifFile)", log: true)
+        }
+    }
+
+    func triggerCompanionGif(_ gifFile: String, label: String, durationMs: Int = 2600) {
+        lastCompanionPreviewGif = gifFile
+        lastCompanionPreviewLabel = label
+        if isConnected {
+            sendCommand("@ESP:GIF_PLAY;\(gifFile);\(durationMs)", log: true)
+            showToast("Kirim reaksi \(gifFile) ke layar bulat ESP32")
+        } else {
+            showToast("Preview \(gifFile) dipilih (sambungkan ESP32 untuk tampil di layar bulat)")
+        }
+    }
+
+    func resetCompanionMappings() {
+        companionConfig.mappings = CompanionGifConfig.defaultMappings
+        saveCompanionConfig()
+        lastCompanionPreviewGif = companionConfig.gifFile(for: .normal)
+        lastCompanionPreviewLabel = CompanionConditionId.normal.title
+        showToast("Pemetaan 10 kondisi GIF dikembalikan ke bawaan")
+    }
+
+    func probeCompanionFirmware() async {
+        guard isConnected else {
+            companionFirmwareStatus = .unknown
+            return
+        }
+        sendCommand("@ESP:GIF_STATUS", log: false)
+        do {
+            try await waitForToken("GIF_STATUS", timeoutSec: 1.2)
+        } catch {
+            if case .supported = companionFirmwareStatus {
+                return
+            }
+            companionFirmwareStatus = .unsupported
+        }
+    }
+
+    func syncCompanionConfigToEsp() async {
+        guard isConnected else {
+            showToast("Sambungkan ke ESP32-S3 dulu untuk sinkronisasi Emoticon GIF")
+            return
+        }
+        guard !isSyncingCompanion else { return }
+        isSyncingCompanion = true
+        defer { isSyncingCompanion = false }
+
+        sendCommand("@ESP:GIF_MODE;\(companionConfig.displayMode.rawValue)", log: true)
+        try? await Task.sleep(nanoseconds: 35_000_000)
+        sendCommand("@ESP:GIF_TINT;\(companionConfig.tint.rawValue)", log: true)
+        try? await Task.sleep(nanoseconds: 35_000_000)
+
+        for cond in CompanionConditionId.allCases {
+            let file = companionConfig.gifFile(for: cond)
+            sendCommand("@ESP:GIF_MAP;\(cond.rawValue);\(file)", log: false)
+            try? await Task.sleep(nanoseconds: 35_000_000)
+        }
+
+        await probeCompanionFirmware()
+        if case .supported = companionFirmwareStatus {
+            showToast("Mode, tint, dan 10 aturan GIF berhasil disinkronkan ke ESP32-S3")
+        } else {
+            showToast("Perintah terkirim. Firmware ESP32 saat ini belum mendukung GIF, setelan aman tersimpan di iPhone.")
+        }
     }
 }
