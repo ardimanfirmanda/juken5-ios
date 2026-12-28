@@ -3,7 +3,17 @@ name: Build IPA
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'source.json'
+      - 'README.md'
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-main
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -11,6 +21,34 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Baca versi dari project.yml
+        id: meta
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from datetime import datetime, timezone
+
+          txt = open("project.yml", encoding="utf-8").read()
+          ver = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', txt).group(1)
+          bld = re.search(r'CURRENT_PROJECT_VERSION:\s*"([^"]+)"', txt).group(1)
+          tag = f"v{ver}-b{bld}"
+          ipa_name = f"AltJukenPlus-{tag}.ipa"
+          now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          subj = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+          if not subj:
+              subj = f"Rilis Alt Juken+ v{ver} (Build {bld})"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"version={ver}\n")
+              f.write(f"build={bld}\n")
+              f.write(f"tag={tag}\n")
+              f.write(f"ipa_name={ipa_name}\n")
+              f.write(f"date={now_iso}\n")
+              f.write(f"notes={subj}\n")
+          PY
 
       - name: Pasang XcodeGen
         run: brew install xcodegen
@@ -31,10 +69,94 @@ jobs:
           mkdir -p Payload
           cp -R build/Release-iphoneos/Juken5.app Payload/
           zip -qry Juken5.ipa Payload
-          ls -lh Juken5.ipa
+          cp Juken5.ipa "${{ steps.meta.outputs.ipa_name }}"
+          ls -lh Juken5.ipa "${{ steps.meta.outputs.ipa_name }}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Juken5-ipa
           path: Juken5.ipa
           retention-days: 30
+
+      - name: Terbitkan GitHub Release untuk Source Repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+          IPA_FILE: ${{ steps.meta.outputs.ipa_name }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA_FILE" --clobber
+            gh release edit "$TAG" --title "Alt Juken+ v${VERSION} (Build ${BUILD})" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$IPA_FILE" \
+              --title "Alt Juken+ v${VERSION} (Build ${BUILD})" \
+              --notes "$NOTES"
+          fi
+
+      - name: Perbarui katalog source.json (Mango / ESign / KSign / AltStore)
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+          IPA_FILE: ${{ steps.meta.outputs.ipa_name }}
+          DATE_ISO: ${{ steps.meta.outputs.date }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          ver = os.environ["VERSION"]
+          bld = os.environ["BUILD"]
+          ipa_file = os.environ["IPA_FILE"]
+          date_iso = os.environ["DATE_ISO"]
+          notes = os.environ["NOTES"]
+          size = os.path.getsize(ipa_file)
+          dl_url = f"https://github.com/{repo}/releases/download/{tag}/{ipa_file}"
+          icon_url = f"https://raw.githubusercontent.com/{repo}/main/Juken5/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+
+          with open("source.json", encoding="utf-8") as f:
+              data = json.load(f)
+
+          app = data["apps"][0]
+          app["iconURL"] = icon_url
+          app["version"] = ver
+          app["versionDate"] = date_iso
+          app["versionDescription"] = notes
+          app["downloadURL"] = dl_url
+          app["size"] = size
+
+          entry = {
+              "version": ver,
+              "buildVersion": bld,
+              "date": date_iso,
+              "localizedDescription": notes,
+              "downloadURL": dl_url,
+              "size": size,
+              "minOSVersion": "16.0",
+          }
+          prev = [
+              v for v in app.get("versions", [])
+              if not (v.get("version") == ver and str(v.get("buildVersion", "")) == bld)
+          ]
+          app["versions"] = ([entry] + prev)[:15]
+          data["iconURL"] = icon_url
+
+          with open("source.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- source.json; then
+            git add source.json
+            git commit -m "chore: perbarui source.json v${{ steps.meta.outputs.version }} (build ${{ steps.meta.outputs.build }}) [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi

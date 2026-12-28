@@ -23,5 +23,13 @@ Firmware `esp32s3_juken5_gc9a01_sd_v5` hanya menerima tulis ECU (`W_BEGIN/W_CHUN
 
 ## Cara Build & Pasang IPA
 1. Push commit ke branch `main` (lewat **GitHub Desktop** atau `git push origin main`).
-2. Buka tab **Actions** di GitHub → pilih run **Build IPA** terbaru yang hijau → unduh **Juken5-ipa** di bagian *Artifacts*.
-3. Ekstrak `Juken5.ipa`, lalu sideload ke iPhone memakai **Sideloadly** atau **AltStore**.
+2. GitHub Actions otomatis mem-build `AltJukenPlus-v<versi>-b<build>.ipa`, menerbitkan **GitHub Release**, dan memperbarui katalog `source.json`.
+
+## Update Langsung dari iPhone (Mango / ESign / KSign / Feather / SideStore / AltStore)
+Tambahkan URL repositori Source berikut 1 kali saja di aplikasi signer Anda (Mango / ESign / KSign / Feather / SideStore / AltStore):
+
+```text
+https://raw.githubusercontent.com/ardimanfirmanda/juken5-ios/main/source.json
+```
+
+Setelah ditambahkan, setiap kali ada rilis baru di GitHub Actions, Anda cukup refresh source di Mango / ESign / KSign lalu tekan **Download / Update** dan tanda tangani langsung dari iPhone tanpa perlu buka GitHub atau memakai Sideloadly di laptop.

@@ -1,0 +1,49 @@
+{
+  "name": "Alt Juken+ Repo",
+  "identifier": "id.juken5logger.repo",
+  "subtitle": "Repositori Resmi Alt Juken+ untuk ECU Juken 5+",
+  "description": "Sumber IPA resmi Alt Juken+ untuk Mango, ESign, KSign, Feather, SideStore, dan AltStore. Diperbarui otomatis oleh GitHub Actions setiap ada rilis baru.",
+  "iconURL": "https://raw.githubusercontent.com/ardimanfirmanda/juken5-ios/main/Juken5/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+  "website": "https://github.com/ardimanfirmanda/juken5-ios",
+  "tintColor": "#F59E0B",
+  "featuredApps": [
+    "id.juken5logger.app"
+  ],
+  "apps": [
+    {
+      "name": "Alt Juken+",
+      "bundleIdentifier": "id.juken5logger.app",
+      "developerName": "Ardiman Firmanda",
+      "subtitle": "ECU BRT Juken 5+ · Shortcut · Auto Tune · Emoticon",
+      "localizedDescription": "Aplikasi SwiftUI Native iOS untuk ECU BRT Juken 5/5+ lewat ESP32-S3 (Wi-Fi dan Bluetooth BLE): Shortcut Backfire dan Timing Kuda, Auto Tune AFR, Kontrol Emoticon GIF layar bulat GC9A01, Live Meter, Mapping 2D, dan MicroSD Data Logger.",
+      "iconURL": "https://raw.githubusercontent.com/ardimanfirmanda/juken5-ios/main/Juken5/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "tintColor": "#F59E0B",
+      "category": "utilities",
+      "beta": false,
+      "version": "3.4.0",
+      "versionDate": "2026-12-28T13:45:00Z",
+      "versionDescription": "Auto Tune AFR (porting Juken PC v0.5), kontrol Emoticon GIF GC9A01 (71 GIF), dan dukungan PIN tulis ECU v5.",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.0-b12/AltJukenPlus-v3.4.0-b12.ipa",
+      "size": 1459571,
+      "versions": [
+        {
+          "version": "3.4.0",
+          "buildVersion": "12",
+          "date": "2026-12-28T13:45:00Z",
+          "localizedDescription": "Auto Tune AFR (porting Juken PC v0.5), kontrol Emoticon GIF GC9A01 (71 GIF), dan dukungan PIN tulis ECU v5.",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.0-b12/AltJukenPlus-v3.4.0-b12.ipa",
+          "size": 1459571,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSBluetoothAlwaysUsageDescription": "Alt Juken+ memakai Bluetooth Low Energy (BLE) untuk terhubung ke ESP32 (Juken5-iOS) dan membaca data ECU.",
+          "NSLocalNetworkUsageDescription": "Alt Juken+ terhubung ke ESP32 (Wi-Fi Juken5-Logger) untuk membaca data ECU."
+        }
+      }
+    }
+  ],
+  "news": []
+}
