@@ -138,13 +138,13 @@ enum CompanionConditionId: String, Codable, CaseIterable, Identifiable {
 
     var defaultGifFile: String {
         switch self {
-        case .boot: return "dasai.gif"
-        case .eculost: return "nhin_ben_trai.gif"
+        case .boot: return "speed.gif"
+        case .eculost: return "chong_mat.gif"
         case .overheat: return "xi_khoi.gif"
         case .hot: return "angry.gif"
         case .brebet: return "scared.gif"
         case .redline: return "xi_lua.gif"
-        case .highrpm: return "speed2.gif"
+        case .highrpm: return "angry3.gif"
         case .rec: return "devil_eyes.gif"
         case .sleepy: return "sleepy.gif"
         case .normal: return "mac_dinh.gif"

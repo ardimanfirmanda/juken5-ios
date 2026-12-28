@@ -172,12 +172,14 @@ final class JukenStore: ObservableObject {
     private(set) var autoTuneEngine: AutoTuneEngine = AutoTuneEngine()
     private let autoTuneStartMonotonic: TimeInterval = ProcessInfo.processInfo.systemUptime
 
-    // Kontrol Emoticon GIF Layar Bulat GC9A01 (ESP32-S3)
+    // Kontrol Emoticon GIF & Orientasi Layar Bulat GC9A01 (ESP32-S3)
     @Published var companionConfig: CompanionGifConfig = CompanionGifConfig()
     @Published var companionFirmwareStatus: CompanionFirmwareLinkStatus = .unknown
     @Published var isSyncingCompanion: Bool = false
     @Published var lastCompanionPreviewGif: String = "mac_dinh.gif"
     @Published var lastCompanionPreviewLabel: String = "Langsam Normal"
+    @Published var tftRotation: Int = 0       // 0=0°, 1=90°, 2=180°, 3=270°
+    @Published var tftBrightness: Int = 100   // 10..100%
 
     private var lastReportedCalCrc: UInt32? = nil
     private var lastReportedMapCrc: UInt32? = nil
@@ -707,6 +709,7 @@ final class JukenStore: ObservableObject {
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
         sendCommand("@ESP:GIF_STATUS", log: false)
+        sendCommand("@ESP:DISP_STATUS", log: false)
 
         sendCommand("1616")
         let gotGreeting = (try? await waitForToken("9616", timeoutSec: 1.5)) != nil
@@ -1313,6 +1316,17 @@ final class JukenStore: ObservableObject {
                 companionFirmwareStatus = .supported(activeGif: clean)
             }
             resolveWaiter("GIF_OK")
+        case "DISP_STATUS":
+            let f = arg.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            if f.count >= 1, let r = Int(f[0]) {
+                tftRotation = r & 3
+                UserDefaults.standard.set(tftRotation, forKey: Self.tftRotKey)
+            }
+            if f.count >= 2, let b = Int(f[1]) {
+                tftBrightness = max(10, min(100, b))
+                UserDefaults.standard.set(tftBrightness, forKey: Self.tftBriKey)
+            }
+            resolveWaiter("DISP_STATUS")
         default:
             break
         }
@@ -1327,6 +1341,7 @@ final class JukenStore: ObservableObject {
         sendCommand("@ESP:STATUS", log: false)
         sendCommand("@ESP:LIST_PAGED", log: false)
         sendCommand("@ESP:GIF_STATUS", log: false)
+        sendCommand("@ESP:DISP_STATUS", log: false)
     }
 
     func setEspHardwareRadioMode(_ modeCode: String) {
@@ -2198,6 +2213,8 @@ final class JukenStore: ObservableObject {
 
     private static let autoTuneSettingsKey = "juken5_autotune_settings_v1"
     private static let companionConfigKey = "juken5_companion_gif_config_v1"
+    private static let tftRotKey = "juken5_tft_rot_v1"
+    private static let tftBriKey = "juken5_tft_bri_v1"
 
     private func loadAutoTuneAndCompanionPrefs() {
         let dec = JSONDecoder()
@@ -2210,6 +2227,12 @@ final class JukenStore: ObservableObject {
            let cfg = try? dec.decode(CompanionGifConfig.self, from: d) {
             companionConfig = cfg
             lastCompanionPreviewGif = cfg.gifFile(for: .normal)
+        }
+        if UserDefaults.standard.object(forKey: Self.tftRotKey) != nil {
+            tftRotation = UserDefaults.standard.integer(forKey: Self.tftRotKey) & 3
+        }
+        if UserDefaults.standard.object(forKey: Self.tftBriKey) != nil {
+            tftBrightness = max(10, min(100, UserDefaults.standard.integer(forKey: Self.tftBriKey)))
         }
     }
 
@@ -2477,6 +2500,30 @@ final class JukenStore: ObservableObject {
         }
     }
 
+    func setEspDisplayRotation(_ rot: Int) {
+        let clamped = rot & 3
+        tftRotation = clamped
+        UserDefaults.standard.set(clamped, forKey: Self.tftRotKey)
+        if isConnected {
+            sendCommand("@ESP:ROT;\(clamped)", log: true)
+            showToast("Orientasi layar bulat -> \(clamped * 90)°")
+        } else {
+            showToast("Orientasi \(clamped * 90)° dipilih (sambungkan ESP32 untuk menerapkan)")
+        }
+    }
+
+    func setEspDisplayBrightness(_ pct: Int, showFeedback: Bool = true) {
+        let clamped = max(10, min(100, pct))
+        tftBrightness = clamped
+        UserDefaults.standard.set(clamped, forKey: Self.tftBriKey)
+        if isConnected {
+            sendCommand("@ESP:BRIGHT;\(clamped)", log: showFeedback)
+            if showFeedback { showToast("Kecerahan layar bulat -> \(clamped)%") }
+        } else if showFeedback {
+            showToast("Kecerahan \(clamped)% dipilih (sambungkan ESP32 untuk menerapkan)")
+        }
+    }
+
     func syncCompanionConfigToEsp() async {
         guard isConnected else {
             showToast("Sambungkan ke ESP32-S3 dulu untuk sinkronisasi Emoticon GIF")
@@ -2486,6 +2533,10 @@ final class JukenStore: ObservableObject {
         isSyncingCompanion = true
         defer { isSyncingCompanion = false }
 
+        sendCommand("@ESP:ROT;\(tftRotation)", log: true)
+        try? await Task.sleep(nanoseconds: 35_000_000)
+        sendCommand("@ESP:BRIGHT;\(tftBrightness)", log: true)
+        try? await Task.sleep(nanoseconds: 35_000_000)
         sendCommand("@ESP:GIF_MODE;\(companionConfig.displayMode.rawValue)", log: true)
         try? await Task.sleep(nanoseconds: 35_000_000)
         sendCommand("@ESP:GIF_TINT;\(companionConfig.tint.rawValue)", log: true)

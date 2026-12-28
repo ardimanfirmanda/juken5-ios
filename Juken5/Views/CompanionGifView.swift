@@ -100,6 +100,7 @@ struct CompanionGifView: View {
                         }
                     }
                     roundScreenPreviewCard
+                    displayOrientationAndBrightnessCard
                     displayModeAndTintCard
                     quickReactionsCard
                     conditionMappingCard
@@ -254,6 +255,8 @@ struct CompanionGifView: View {
                         }
                     }
                     .frame(width: 132, height: 132)
+                    .rotationEffect(.degrees(Double(store.tftRotation * 90)))
+                    .animation(.easeInOut(duration: 0.22), value: store.tftRotation)
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("KONDISI AKTIF")
@@ -304,6 +307,92 @@ struct CompanionGifView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - Orientasi Putar Layar (0/90/180/270) & Kecerahan GC9A01
+
+    private var displayOrientationAndBrightnessCard: some View {
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("ORIENTASI & KECERAHAN LAYAR", systemImage: "rotate.right.fill")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.cyan)
+                    Spacer()
+                    Text("\(store.tftRotation * 90)° · \(store.tftBrightness)%")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(JukenTheme.amber)
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        let selected = store.tftRotation == idx
+                        Button {
+                            store.setEspDisplayRotation(idx)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text("\(idx * 90)°")
+                                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                                Text(idx == 0 ? "Normal" : (idx == 2 ? "Balik" : "Putar"))
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(selected ? JukenTheme.cyan.opacity(0.22) : JukenTheme.surfaceElevated)
+                            .foregroundColor(selected ? JukenTheme.cyan : JukenTheme.textSecondary)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(selected ? JukenTheme.cyan : JukenTheme.border, lineWidth: selected ? 1.4 : 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("KECERAHAN BACKLIGHT")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(JukenTheme.textSecondary)
+                        Spacer()
+                        HStack(spacing: 5) {
+                            ForEach([25, 50, 75, 100], id: \.self) { pct in
+                                let active = store.tftBrightness == pct
+                                Button("\(pct)%") {
+                                    store.setEspDisplayBrightness(pct)
+                                }
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(active ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                                .foregroundColor(active ? .black : JukenTheme.textSecondary)
+                                .clipShape(Capsule())
+                            }
+                        }
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(store.tftBrightness) },
+                            set: { store.tftBrightness = Int($0.rounded()) }
+                        ),
+                        in: 10...100,
+                        step: 5,
+                        onEditingChanged: { editing in
+                            if !editing {
+                                store.setEspDisplayBrightness(store.tftBrightness, showFeedback: true)
+                            }
+                        }
+                    )
+                    .tint(JukenTheme.amber)
+                }
+
+                Text("Setelan putar layar dan kecerahan langsung tersimpan di memori NVS ESP32-S3 dan tetap bertahan saat kontak dimatikan.")
+                    .font(.system(size: 10))
+                    .foregroundColor(JukenTheme.textMuted)
             }
         }
     }
