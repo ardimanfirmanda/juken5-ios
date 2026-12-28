@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.4.3",
-      "versionDate": "2026-12-28T18:55:43Z",
-      "versionDescription": "fix: amankan jalur tulis ECU untuk Shortcut dan Auto Tune (v3.4.3)",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.3-b15/AltJukenPlus-v3.4.3-b15.ipa",
-      "size": 1551595,
+      "version": "3.4.4",
+      "versionDate": "2026-12-28T19:10:46Z",
+      "versionDescription": "fix: skala nilai B1, verifikasi GET MAP, preset Safe, dan sambung ulang otomatis (v3.4.4)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.4-b16/AltJukenPlus-v3.4.4-b16.ipa",
+      "size": 1562239,
       "versions": [
+        {
+          "version": "3.4.4",
+          "buildVersion": "16",
+          "date": "2026-12-28T19:10:46Z",
+          "localizedDescription": "fix: skala nilai B1, verifikasi GET MAP, preset Safe, dan sambung ulang otomatis (v3.4.4)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.4-b16/AltJukenPlus-v3.4.4-b16.ipa",
+          "size": 1562239,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.4.3",
           "buildVersion": "15",
