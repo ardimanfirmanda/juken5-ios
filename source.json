@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.4.2",
-      "versionDate": "2026-12-28T18:23:12Z",
-      "versionDescription": "fix: kunci lebar halaman dan perbaiki geser tabel Auto Tune (v3.4.2)",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.2-b14/AltJukenPlus-v3.4.2-b14.ipa",
-      "size": 1526403,
+      "version": "3.4.3",
+      "versionDate": "2026-12-28T18:55:43Z",
+      "versionDescription": "fix: amankan jalur tulis ECU untuk Shortcut dan Auto Tune (v3.4.3)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.3-b15/AltJukenPlus-v3.4.3-b15.ipa",
+      "size": 1551595,
       "versions": [
+        {
+          "version": "3.4.3",
+          "buildVersion": "15",
+          "date": "2026-12-28T18:55:43Z",
+          "localizedDescription": "fix: amankan jalur tulis ECU untuk Shortcut dan Auto Tune (v3.4.3)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.3-b15/AltJukenPlus-v3.4.3-b15.ipa",
+          "size": 1551595,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.4.2",
           "buildVersion": "14",
