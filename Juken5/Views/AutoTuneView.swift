@@ -6,6 +6,7 @@ struct AutoTuneView: View {
 
     @State private var tableMode: AutoTuneTableMode = .afr
     @State private var showFull16k: Bool = false
+    @State private var lockTableFocus: Bool = false
     @State private var showSettings: Bool = false
     @State private var showConnectionSheet: Bool = false
     @State private var showClearAlert: Bool = false
@@ -69,21 +70,46 @@ struct AutoTuneView: View {
         ZStack(alignment: .bottom) {
             JukenTheme.bg.ignoresSafeArea()
 
-            ScrollView {
-                VStack(spacing: 12) {
-                    if !embeddedInNavigation {
-                        topHeaderBar
-                        if !store.isConnected {
-                            DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
-                        }
+            GeometryReader { proxy in
+                if lockTableFocus {
+                    VStack(spacing: 8) {
+                        lockedFocusTopBar
+                        tableAndInspectorCard(
+                            suggestions: suggestions,
+                            counts: counts,
+                            expandTable: true
+                        )
                     }
-                    controlDeckCard(counts: counts)
-                    settingsDisclosureCard
-                    tableAndInspectorCard(suggestions: suggestions, counts: counts)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                    .clipped()
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(spacing: 12) {
+                            if !embeddedInNavigation {
+                                topHeaderBar
+                                if !store.isConnected {
+                                    DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
+                                }
+                            }
+                            controlDeckCard(counts: counts)
+                            settingsDisclosureCard
+                            tableAndInspectorCard(
+                                suggestions: suggestions,
+                                counts: counts,
+                                expandTable: false
+                            )
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .padding(.bottom, 34)
+                        .frame(width: proxy.size.width, alignment: .top)
+                        .clipped()
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 34)
             }
 
             if !embeddedInNavigation, let toast = store.toastMessage {
@@ -165,16 +191,20 @@ struct AutoTuneView: View {
 
         return JukenCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center) {
+                HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verdictHeadline)
                             .font(.system(size: 12, weight: .heavy, design: .monospaced))
                             .foregroundColor(verdictColor)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("\(totalSamples) sampel · \(usableCells) sel cukup data · Core \(store.ecuLoadedCore > 0 ? "\(store.ecuLoadedCore)" : "-")")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundColor(JukenTheme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     StatusPill(
                         label: store.autoTuneRecording ? "MEREKAM" : (store.autoTuneEngine.isReady ? "SIAP" : "GET MAP"),
                         color: store.autoTuneRecording ? JukenTheme.red : (store.autoTuneEngine.isReady ? JukenTheme.green : JukenTheme.amber)
@@ -234,6 +264,8 @@ struct AutoTuneView: View {
                     } label: {
                         Label(store.autoTuneRecording ? "STOP REKAM" : "MULAI REKAM AFR", systemImage: store.autoTuneRecording ? "stop.circle.fill" : "record.circle")
                             .font(.system(size: 11.5, weight: .black))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(store.autoTuneRecording ? JukenTheme.red : (canRecord ? JukenTheme.green : JukenTheme.surfaceElevated))
@@ -247,6 +279,8 @@ struct AutoTuneView: View {
                     } label: {
                         Label("TERAPKAN (\(totalSuggest))", systemImage: "wand.and.stars")
                             .font(.system(size: 11.5, weight: .black))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(totalSuggest > 0 ? JukenTheme.cyan : JukenTheme.surfaceElevated)
@@ -256,66 +290,74 @@ struct AutoTuneView: View {
                     .disabled(totalSuggest == 0 || store.isWritingEcu || store.isGettingMap)
                 }
 
-                HStack(spacing: 8) {
-                    if pendingWriteCells > 0 {
-                        Button {
-                            showWriteSheet = true
-                        } label: {
-                            Label("KIRIM B2 KE ECU (\(pendingWriteCells))", systemImage: "arrow.up.doc.fill")
-                                .font(.system(size: 11, weight: .black))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(JukenTheme.amber)
-                                .foregroundColor(.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                        }
-                        .disabled(!store.isConnected || store.isWritingEcu || store.isGettingMap)
+                if pendingWriteCells > 0 {
+                    Button {
+                        showWriteSheet = true
+                    } label: {
+                        Label("KIRIM B2 KE ECU (\(pendingWriteCells) SEL)", systemImage: "arrow.up.doc.fill")
+                            .font(.system(size: 11.5, weight: .black))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(JukenTheme.amber)
+                            .foregroundColor(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
+                    .disabled(!store.isConnected || store.isWritingEcu || store.isGettingMap)
+                }
 
-                    if store.autoTuneUndoFuelCorrection != nil {
-                        Button {
-                            store.undoAutoTuneApply()
-                        } label: {
-                            Label("URUNGKAN", systemImage: "arrow.uturn.backward")
-                                .font(.system(size: 11, weight: .bold))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
-                                .background(JukenTheme.surfaceElevated)
-                                .foregroundColor(JukenTheme.amber)
-                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.amber.opacity(0.45), lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                        }
-                    }
-
-                    if totalSamples > 0 {
-                        ShareLink(
-                            item: LazyCSVExport.forAutoTune(
-                                engine: store.autoTuneEngine,
-                                ecuMap: store.ecuMap
-                            ),
-                            preview: SharePreview("Data Auto Tune AFR (CSV)")
-                        ) {
-                            Label("CSV", systemImage: "square.and.arrow.up")
-                                .font(.system(size: 11, weight: .bold))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
-                                .background(JukenTheme.surfaceElevated)
-                                .foregroundColor(JukenTheme.textPrimary)
-                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                if store.autoTuneUndoFuelCorrection != nil || totalSamples > 0 {
+                    HStack(spacing: 8) {
+                        if store.autoTuneUndoFuelCorrection != nil {
+                            Button {
+                                store.undoAutoTuneApply()
+                            } label: {
+                                Label("URUNGKAN", systemImage: "arrow.uturn.backward")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .background(JukenTheme.surfaceElevated)
+                                    .foregroundColor(JukenTheme.amber)
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.amber.opacity(0.45), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                            }
                         }
 
-                        Button {
-                            showClearAlert = true
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 12, weight: .bold))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
-                                .background(JukenTheme.red.opacity(0.18))
-                                .foregroundColor(JukenTheme.red)
-                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.red.opacity(0.45), lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        if totalSamples > 0 {
+                            ShareLink(
+                                item: LazyCSVExport.forAutoTune(
+                                    engine: store.autoTuneEngine,
+                                    ecuMap: store.ecuMap
+                                ),
+                                preview: SharePreview("Data Auto Tune AFR (CSV)")
+                            ) {
+                                Label("CSV", systemImage: "square.and.arrow.up")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .background(JukenTheme.surfaceElevated)
+                                    .foregroundColor(JukenTheme.textPrimary)
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                            }
+
+                            Spacer(minLength: 0)
+
+                            Button {
+                                showClearAlert = true
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .background(JukenTheme.red.opacity(0.18))
+                                    .foregroundColor(JukenTheme.red)
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.red.opacity(0.45), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                            }
                         }
                     }
                 }
@@ -365,14 +407,18 @@ struct AutoTuneView: View {
                         showSettings.toggle()
                     }
                 } label: {
-                    HStack {
-                        Label("PENGATURAN TARGET AFR & FILTER", systemImage: "slider.horizontal.3")
+                    HStack(spacing: 6) {
+                        Label("TARGET AFR & FILTER", systemImage: "slider.horizontal.3")
                             .font(.system(size: 11, weight: .heavy, design: .monospaced))
                             .foregroundColor(JukenTheme.cyan)
-                        Spacer()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 4)
                         Text("\(JukenFormat.fixed1(s.targetLowTps))→\(JukenFormat.fixed1(s.targetWot)) · ±\(Int(s.maxStepPct.rounded()))%")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundColor(JukenTheme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Image(systemName: showSettings ? "chevron.up" : "chevron.down")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(JukenTheme.textSecondary)
@@ -469,11 +515,73 @@ struct AutoTuneView: View {
         }
     }
 
+    // MARK: - Bar Ringkas Saat Mode Kunci Fokus Tabel Aktif
+
+    private var lockedFocusTopBar: some View {
+        let canRecord = store.autoTuneRecording || (store.isConnected && store.autoTuneEngine.isReady)
+        return JukenCard(padding: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("\(store.live.rpm) RPM")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.amber)
+                    Text("\(store.live.tps)%")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(JukenTheme.cyan)
+                    Text(store.live.afr > 0 ? "AFR \(JukenFormat.fixed1(store.live.afr))" : "AFR --")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    store.toggleAutoTuneRecording()
+                } label: {
+                    Image(systemName: store.autoTuneRecording ? "stop.circle.fill" : "record.circle")
+                        .font(.system(size: 14, weight: .bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(store.autoTuneRecording ? JukenTheme.red : (canRecord ? JukenTheme.green : JukenTheme.surfaceElevated))
+                        .foregroundColor(store.autoTuneRecording ? .white : (canRecord ? .black : JukenTheme.textMuted))
+                        .clipShape(Capsule())
+                }
+                .disabled(!canRecord || store.isWritingEcu || store.isGettingMap)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        lockTableFocus = false
+                    }
+                } label: {
+                    Label("BUKA KUNCI", systemImage: "lock.fill")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(JukenTheme.amber)
+                        .foregroundColor(.black)
+                        .clipShape(Capsule())
+                }
+            }
+        }
+    }
+
     // MARK: - Tabel 21x61 Canvas + Inspektor Sel
+
+    private func shortTableModeTitle(_ mode: AutoTuneTableMode) -> String {
+        switch mode {
+        case .afr: return "AFR"
+        case .suggestion: return "Saran %"
+        case .samples: return "Sampel"
+        }
+    }
 
     private func tableAndInspectorCard(
         suggestions: [AutoTuneSuggestion?],
-        counts: (measured: Int, estimated: Int)
+        counts: (measured: Int, estimated: Int),
+        expandTable: Bool
     ) -> some View {
         let cols = visibleCols
         let totalW = tpsHeaderW + CGFloat(cols) * cellW
@@ -485,13 +593,31 @@ struct AutoTuneView: View {
 
         return JukenCard(padding: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Picker("Tabel", selection: $tableMode) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 3) {
                         ForEach(AutoTuneTableMode.allCases) { m in
-                            Text(m.rawValue).tag(m)
+                            let selected = (tableMode == m)
+                            Button {
+                                tableMode = m
+                            } label: {
+                                Text(shortTableModeTitle(m))
+                                    .font(.system(size: 10.5, weight: .heavy))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? JukenTheme.amber : Color.clear)
+                                    .foregroundColor(selected ? .black : JukenTheme.textSecondary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .padding(3)
+                    .background(JukenTheme.surfaceElevated)
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(JukenTheme.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .frame(maxWidth: .infinity)
 
                     Button {
                         showFull16k.toggle()
@@ -505,6 +631,22 @@ struct AutoTuneView: View {
                             .overlay(Capsule().stroke(showFull16k ? JukenTheme.amber : JukenTheme.border, lineWidth: 1))
                             .clipShape(Capsule())
                     }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            lockTableFocus.toggle()
+                        }
+                    } label: {
+                        Image(systemName: lockTableFocus ? "lock.fill" : "lock.open.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(lockTableFocus ? JukenTheme.amber : JukenTheme.surfaceElevated)
+                            .foregroundColor(lockTableFocus ? .black : JukenTheme.textSecondary)
+                            .overlay(Capsule().stroke(lockTableFocus ? JukenTheme.amber : JukenTheme.border, lineWidth: 1))
+                            .clipShape(Capsule())
+                    }
+                    .accessibilityLabel(lockTableFocus ? "Buka kunci halaman" : "Kunci halaman untuk fokus tabel")
                 }
 
                 Text(tableLegendText(mapMatches: mapMatches, counts: counts))
@@ -571,19 +713,18 @@ struct AutoTuneView: View {
                     }
                     .frame(width: totalW, height: totalH)
                     .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onEnded { val in
-                                let col = Int((val.location.x - tpsHeaderW) / cellW)
-                                let row = Int((val.location.y - rpmHeaderH) / cellH)
-                                if row >= 0 && row < JukenAxes.rows && col >= 0 && col < cols {
-                                    selectedRow = row
-                                    selectedCol = col
-                                }
-                            }
-                    )
+                    .onTapGesture(coordinateSpace: .local) { pt in
+                        guard pt.x >= tpsHeaderW, pt.y >= rpmHeaderH else { return }
+                        let col = Int((pt.x - tpsHeaderW) / cellW)
+                        let row = Int((pt.y - rpmHeaderH) / cellH)
+                        if row >= 0 && row < JukenAxes.rows && col >= 0 && col < cols {
+                            selectedRow = row
+                            selectedCol = col
+                        }
+                    }
                 }
-                .frame(height: 310)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: expandTable ? 140 : 320, maxHeight: expandTable ? .infinity : 320)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.border, lineWidth: 1))
 
@@ -601,14 +742,18 @@ struct AutoTuneView: View {
         let sugg = idx < suggestions.count ? suggestions[idx] : nil
 
         return VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("SEL TPS \(JukenAxes.tps[r])% · \(JukenAxes.rpm[c]) RPM")
                     .font(.system(size: 11, weight: .heavy, design: .monospaced))
                     .foregroundColor(JukenTheme.cyan)
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
                 Text("Target AFR \(JukenFormat.fixed1(target))")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundColor(JukenTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
 
             if stat.count > 0 {
