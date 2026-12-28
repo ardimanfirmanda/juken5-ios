@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.4.1",
-      "versionDate": "2026-12-28T18:01:53Z",
-      "versionDescription": "feat: tambah kontrol putar layar 0/90/180/270 dan kecerahan GC9A01 di iPhone (v3.4.1)",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.1-b13/AltJukenPlus-v3.4.1-b13.ipa",
-      "size": 1488772,
+      "version": "3.4.2",
+      "versionDate": "2026-12-28T18:23:12Z",
+      "versionDescription": "fix: kunci lebar halaman dan perbaiki geser tabel Auto Tune (v3.4.2)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.2-b14/AltJukenPlus-v3.4.2-b14.ipa",
+      "size": 1526403,
       "versions": [
+        {
+          "version": "3.4.2",
+          "buildVersion": "14",
+          "date": "2026-12-28T18:23:12Z",
+          "localizedDescription": "fix: kunci lebar halaman dan perbaiki geser tabel Auto Tune (v3.4.2)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.2-b14/AltJukenPlus-v3.4.2-b14.ipa",
+          "size": 1526403,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.4.1",
           "buildVersion": "13",
