@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.4.0",
-      "versionDate": "2026-12-28T13:44:22Z",
-      "versionDescription": "feat: Alt Juken+ v3.4.0 Auto Tune AFR, Emoticon GIF GC9A01, dan Source Repo Mango",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.0-b12/AltJukenPlus-v3.4.0-b12.ipa",
-      "size": 1468388,
+      "version": "3.4.1",
+      "versionDate": "2026-12-28T18:01:53Z",
+      "versionDescription": "feat: tambah kontrol putar layar 0/90/180/270 dan kecerahan GC9A01 di iPhone (v3.4.1)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.1-b13/AltJukenPlus-v3.4.1-b13.ipa",
+      "size": 1488772,
       "versions": [
+        {
+          "version": "3.4.1",
+          "buildVersion": "13",
+          "date": "2026-12-28T18:01:53Z",
+          "localizedDescription": "feat: tambah kontrol putar layar 0/90/180/270 dan kecerahan GC9A01 di iPhone (v3.4.1)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.1-b13/AltJukenPlus-v3.4.1-b13.ipa",
+          "size": 1488772,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.4.0",
           "buildVersion": "12",
