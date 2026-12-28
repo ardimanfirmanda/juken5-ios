@@ -26,6 +26,7 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var rxChar: CBCharacteristic?
     private var autoConnectPreferred = false
     private var scanAllMode = false
+    private var lastDeviceID: UUID?
 
     private func ensureCentral() -> CBCentralManager {
         if let c = central { return c }
@@ -36,6 +37,18 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     var isConnected: Bool {
         connectedPeripheral?.state == .connected && rxChar != nil
+    }
+
+    /// true bila sedang menyambung atau sudah tersambung ke satu perangkat.
+    var hasTarget: Bool { connectedPeripheral != nil }
+
+    /// Sambung ulang ke perangkat terakhir. iOS menunggu sampai perangkat itu kembali dalam jangkauan.
+    func reconnectLast() -> Bool {
+        guard let id = lastDeviceID, let c = central, c.state == .poweredOn,
+              let p = c.retrievePeripherals(withIdentifiers: [id]).first else { return false }
+        peripherals[id] = p
+        connect(deviceID: id)
+        return true
     }
 
     func startScan(autoConnectJuken: Bool) {
@@ -107,6 +120,12 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     // MARK: - CBCentralManagerDelegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        // Bluetooth dimatikan: iOS memutus semua perangkat tanpa memanggil didDisconnectPeripheral
+        if central.state != .poweredOn && connectedPeripheral != nil {
+            connectedPeripheral = nil
+            rxChar = nil
+            onDisconnected?("Bluetooth iPhone tidak aktif")
+        }
         onStateChange?(central.state)
         if central.state == .poweredOn && autoConnectPreferred && connectedPeripheral == nil {
             central.scanForPeripherals(
@@ -176,18 +195,18 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        if connectedPeripheral?.identifier == peripheral.identifier {
-            connectedPeripheral = nil
-            rxChar = nil
-        }
+        // Pemutusan yang disengaja sudah mengosongkan target, jadi tidak dilaporkan sebagai putus mendadak
+        guard connectedPeripheral?.identifier == peripheral.identifier else { return }
+        connectedPeripheral = nil
+        rxChar = nil
         onDisconnected?(error?.localizedDescription ?? "Gagal menyambung ke Bluetooth BLE")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if connectedPeripheral?.identifier == peripheral.identifier {
-            connectedPeripheral = nil
-            rxChar = nil
-        }
+        // Pemutusan yang disengaja sudah mengosongkan target, jadi tidak dilaporkan sebagai putus mendadak
+        guard connectedPeripheral?.identifier == peripheral.identifier else { return }
+        connectedPeripheral = nil
+        rxChar = nil
         onDisconnected?(error?.localizedDescription)
     }
 
@@ -218,6 +237,7 @@ final class BLETransport: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             }
         }
         if rxChar != nil {
+            lastDeviceID = peripheral.identifier
             let knownName = devices[peripheral.identifier]?.name ?? peripheral.name ?? "Juken5-iOS"
             onConnected?(knownName)
         }

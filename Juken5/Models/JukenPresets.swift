@@ -305,7 +305,7 @@ enum JukenPresets {
             limiterRpm: 11200,
             vvaRpm: 6500,
             ignitionStartDeg: 5.0,
-            idleFuel: 0,
+            idleRpmSet: 1500,
             decelFuelTime: 2.0,
             ismStep: 35,
             jetFuelPump: 18,

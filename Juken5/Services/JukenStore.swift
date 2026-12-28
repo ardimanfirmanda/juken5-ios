@@ -254,6 +254,14 @@ final class JukenStore: ObservableObject {
     private let assembler = JukenStreamAssembler()
     private var keepAliveTimer: Timer?
 
+    // Sambung ulang otomatis setelah koneksi putus tanpa diminta pengguna
+    private var userWantsConnection: Bool = true
+    private var wifiRetryTask: Task<Void, Never>? = nil
+    private var bleRetryTask: Task<Void, Never>? = nil
+    private var wifiRetryCount: Int = 0
+    private var bleRetryCount: Int = 0
+    private var wasInBackground: Bool = false
+
     private var wifiPeerLabel: String = "ESP32 Wi-Fi"
     private var blePeerLabel: String = "Juken5-iOS"
 
@@ -281,6 +289,7 @@ final class JukenStore: ObservableObject {
         setupWiFiCallbacks()
         setupBLECallbacks()
         ensureDefaultMapPresets()
+        repairSeededSafePreset()
         reloadSavedMapFiles()
         reloadSavedLogs()
         loadGoldenBackupAndShortcutState()
@@ -367,6 +376,66 @@ final class JukenStore: ObservableObject {
 
     // MARK: - 3 Mode Koneksi: Wi-Fi Only / BT Only / Keduanya
 
+    private static func retryDelaySec(_ attempt: Int) -> Double {
+        let steps: [Double] = [2, 4, 8, 15, 30]
+        return steps[min(max(0, attempt), steps.count - 1)]
+    }
+
+    private func cancelReconnects() {
+        wifiRetryTask?.cancel()
+        wifiRetryTask = nil
+        bleRetryTask?.cancel()
+        bleRetryTask = nil
+        wifiRetryCount = 0
+        bleRetryCount = 0
+    }
+
+    private func scheduleWifiReconnect() {
+        wifiRetryTask?.cancel()
+        guard userWantsConnection, connectionMode.usesWiFi, !isWifiConnected else { return }
+        let delay = Self.retryDelaySec(wifiRetryCount)
+        wifiRetryCount += 1
+        wifiRetryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self,
+                  self.userWantsConnection, self.connectionMode.usesWiFi, !self.isWifiConnected else { return }
+            self.wifi.connect(urlString: self.wifiUrl)
+        }
+    }
+
+    private func scheduleBleReconnect() {
+        bleRetryTask?.cancel()
+        guard userWantsConnection, connectionMode.usesBT, !isBleConnected else { return }
+        let delay = Self.retryDelaySec(bleRetryCount)
+        bleRetryCount += 1
+        bleRetryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self,
+                  self.userWantsConnection, self.connectionMode.usesBT,
+                  !self.isBleConnected, !self.ble.hasTarget else { return }
+            self.bleStageText = "Menyambung ulang BT BLE..."
+            self.refreshSummaryStrings()
+            if !self.ble.reconnectLast() {
+                self.ble.startScan(autoConnectJuken: true)
+            }
+        }
+    }
+
+    func appDidEnterBackground() {
+        wasInBackground = true
+    }
+
+    /// Saat aplikasi dibuka lagi, langsung coba sambung tanpa menunggu jeda percobaan.
+    func appDidBecomeActive() {
+        guard wasInBackground else { return }
+        wasInBackground = false
+        guard userWantsConnection else { return }
+        wifiRetryCount = 0
+        bleRetryCount = 0
+        scheduleWifiReconnect()
+        scheduleBleReconnect()
+    }
+
     func selectConnectionMode(_ mode: ConnectionMode) {
         connectionMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: "juken5_conn_mode_v3")
@@ -392,6 +461,8 @@ final class JukenStore: ObservableObject {
     }
 
     func connectSelectedMode(urlText: String? = nil, silentToast: Bool = false) {
+        userWantsConnection = true
+        cancelReconnects()
         if let u = urlText?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty {
             wifiUrl = u
             UserDefaults.standard.set(u, forKey: "juken5_ws_url")
@@ -404,6 +475,7 @@ final class JukenStore: ObservableObject {
 
         if connectionMode.usesBT && !isBleConnected {
             bleStageText = "Mencari ESP32 Juken5-iOS..."
+            ble.disconnect()
             ble.startScan(autoConnectJuken: true)
         }
 
@@ -414,6 +486,9 @@ final class JukenStore: ObservableObject {
     }
 
     func connectWiFiNow(urlText: String? = nil) {
+        userWantsConnection = true
+        wifiRetryTask?.cancel()
+        wifiRetryCount = 0
         if !connectionMode.usesWiFi {
             connectionMode = .wifiOnly
             UserDefaults.standard.set(ConnectionMode.wifiOnly.rawValue, forKey: "juken5_conn_mode_v3")
@@ -438,6 +513,10 @@ final class JukenStore: ObservableObject {
             selectConnectionMode(.btOnly)
             return
         }
+        userWantsConnection = true
+        bleRetryTask?.cancel()
+        bleRetryCount = 0
+        if !isBleConnected { ble.disconnect() }
         bleStageText = allDevices ? "Memindai semua BLE sekitar..." : "Mencari Juken5-iOS..."
         refreshSummaryStrings()
         if allDevices {
@@ -448,6 +527,9 @@ final class JukenStore: ObservableObject {
     }
 
     func connectBLEDevice(_ dev: DiscoveredBLEDevice) {
+        userWantsConnection = true
+        bleRetryTask?.cancel()
+        bleRetryCount = 0
         if !connectionMode.usesBT {
             connectionMode = .btOnly
             UserDefaults.standard.set(ConnectionMode.btOnly.rawValue, forKey: "juken5_conn_mode_v3")
@@ -464,6 +546,8 @@ final class JukenStore: ObservableObject {
     }
 
     func disconnectAll() {
+        userWantsConnection = false
+        cancelReconnects()
         stopKeepAlive()
         wifi.disconnect()
         ble.disconnect()
@@ -491,6 +575,8 @@ final class JukenStore: ObservableObject {
                     return
                 }
                 self.isWifiConnected = true
+                self.wifiRetryTask?.cancel()
+                self.wifiRetryCount = 0
                 self.wifiPeerLabel = name
                 self.wifiStageText = "Terhubung (\(name))"
                 self.showToast("Wi-Fi ESP32 Terhubung!")
@@ -508,7 +594,10 @@ final class JukenStore: ObservableObject {
                 self.recomputeActiveChannel(triggerHandshakeIfNeeded: true)
                 if wasActive && self.activeChannel == .ble {
                     self.showToast("Wi-Fi putus — otomatis beralih ke BT BLE")
+                } else if wasActive {
+                    self.showToast("Wi-Fi putus, mencoba sambung ulang...")
                 }
+                self.scheduleWifiReconnect()
             }
         }
         wifi.onReceiveText = { [weak self] text in
@@ -551,6 +640,7 @@ final class JukenStore: ObservableObject {
                 if self.connectionMode.usesBT && !self.isBleConnected && state != .poweredOn {
                     self.bleStageText = self.bleStateText
                 }
+                if state == .poweredOn { self.scheduleBleReconnect() }
                 self.refreshSummaryStrings()
             }
         }
@@ -567,6 +657,8 @@ final class JukenStore: ObservableObject {
                     return
                 }
                 self.isBleConnected = true
+                self.bleRetryTask?.cancel()
+                self.bleRetryCount = 0
                 self.blePeerLabel = name
                 self.bleStageText = "Terhubung (\(name))"
                 if !self.isWifiConnected {
@@ -583,6 +675,7 @@ final class JukenStore: ObservableObject {
                     self.bleStageText = reason ?? "BT BLE Terputus"
                 }
                 self.recomputeActiveChannel(triggerHandshakeIfNeeded: true)
+                self.scheduleBleReconnect()
             }
         }
         ble.onReceiveData = { [weak self] data in
@@ -753,8 +846,11 @@ final class JukenStore: ObservableObject {
             recomputeActiveChannel(triggerHandshakeIfNeeded: false)
         }
 
+        // Bila pembacaan gagal, kembali ke map ECU terakhir yang sudah terverifikasi
+        let previous = (map: ecuMap, stats: ecuMapStats, loaded: hasLoadedEcuMap, verified: crcVerified)
+
         do {
-            let activeCore = await resolveActiveCore() ?? 1
+            let detectedCore = await resolveActiveCore()
             sendCommand("160B")
             try? await waitForToken("1A00", timeoutSec: 0.8)
             try? await Task.sleep(nanoseconds: 65_000_000)
@@ -778,17 +874,36 @@ final class JukenStore: ObservableObject {
             sendCommand("1501;0")
             try await waitForToken("B1", timeoutSec: 6.0)
 
-            getMapProgress = 0.30
-            getMapStatusText = "Membaca tabel map Core \(activeCore)..."
-            sendCommand("1502;\(activeCore)")
-            try await waitForToken("B2", timeoutSec: 16.0)
+            // Core terdeteksi: baca, ulangi sekali bila rusak di jalan. Core belum diketahui: coba keduanya.
+            let coreOrder: [Int] = detectedCore.map { [$0, $0] } ?? [1, 2]
+            var verifiedCore: Int? = nil
+            for core in coreOrder {
+                getMapProgress = 0.30
+                getMapStatusText = "Membaca tabel map Core \(core)..."
+                sendCommand("1502;\(core)")
+                try await waitForToken("B2", timeoutSec: 16.0)
 
-            getMapProgress = 0.95
-            getMapStatusText = "Verifikasi CRC32 (1500)..."
-            lastReportedCalCrc = nil
-            lastReportedMapCrc = nil
-            sendCommand("1500")
-            try? await waitForToken("9500", timeoutSec: 3.0)
+                getMapProgress = 0.95
+                getMapStatusText = "Verifikasi CRC32 (1500)..."
+                lastReportedCalCrc = nil
+                lastReportedMapCrc = nil
+                sendCommand("1500")
+                do {
+                    try await waitForToken("9500", timeoutSec: 3.0)
+                } catch let err as NSError where err.domain == "JukenTimeout" {
+                    throw NSError(domain: "JukenGetMap", code: -30, userInfo: [NSLocalizedDescriptionKey: "GET MAP gagal: ECU tidak membalas pemeriksaan CRC. Coba lagi."])
+                }
+                guard lastReportedCalCrc == ecuMap.crcB1 else {
+                    throw NSError(domain: "JukenGetMap", code: -31, userInfo: [NSLocalizedDescriptionKey: "GET MAP gagal: data pengaturan rusak saat dibaca. Coba lagi."])
+                }
+                if lastReportedMapCrc == ecuMap.crcB2 {
+                    verifiedCore = core
+                    break
+                }
+            }
+            guard let activeCore = verifiedCore else {
+                throw NSError(domain: "JukenGetMap", code: -32, userInfo: [NSLocalizedDescriptionKey: "GET MAP gagal: CRC tabel map tidak cocok dengan ECU. Coba lagi."])
+            }
 
             ecuMap.name = "\(ecuMap.ecuModelName) (Data ECU)"
             ecuMap.updatedAt = Date()
@@ -835,6 +950,10 @@ final class JukenStore: ObservableObject {
                 ? "GET MAP berhasil. Backup map harian Core \(activeCore) otomatis dikunci."
                 : "GET MAP berhasil. Semua tabel ECU sudah dimuat.")
         } catch {
+            ecuMap = previous.map
+            ecuMapStats = previous.stats
+            hasLoadedEcuMap = previous.loaded
+            crcVerified = previous.verified
             getMapStatusText = "GET MAP Gagal: \(error.localizedDescription)"
             showToast(error.localizedDescription)
         }
@@ -2190,11 +2309,34 @@ final class JukenStore: ObservableObject {
         savedMapFiles = urls.filter { $0.pathExtension == "j5map" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    func saveMapToDisk(_ map: JukenMapData, fileName: String) {
+    func saveCurrentMap(fileName: String) {
         if activeSource == .fileData {
             flushPendingFileMapCrc()
         }
-        let targetMap = activeSource == .fileData ? fileMap : map
+        saveMapToDisk(currentMap, fileName: fileName)
+    }
+
+    /// Versi < 3.4.4 mengisi file preset "UsulanSafe" dengan map Asli. Perbaiki hanya bila isinya memang masih map Asli.
+    private func repairSeededSafePreset() {
+        let doneKey = "juken5_presets_safe_repaired_v344"
+        guard !UserDefaults.standard.bool(forKey: doneKey) else { return }
+        UserDefaults.standard.set(true, forKey: doneKey)
+        let name = "Vario125_KZR_59mm_UsulanSafe"
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let original = JukenPresets.vario125KzrOriginal()
+        guard let data = try? Data(contentsOf: mapsDir.appendingPathComponent("\(name).j5map")),
+              let saved = try? dec.decode(JukenMapData.self, from: data),
+              saved.name == original.name,
+              saved.baseMapMs == original.baseMapMs,
+              saved.fuelCorrection == original.fuelCorrection,
+              saved.ignitionTiming == original.ignitionTiming,
+              saved.ignWarmUpDeg == original.ignWarmUpDeg,
+              saved.fuelWarmUpMs == original.fuelWarmUpMs else { return }
+        saveMapToDisk(JukenPresets.vario125KzrRecommendedSafe(), fileName: name)
+    }
+
+    func saveMapToDisk(_ map: JukenMapData, fileName: String) {
         let safe = fileName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
@@ -2203,7 +2345,7 @@ final class JukenStore: ObservableObject {
         let url = mapsDir.appendingPathComponent("\(finalName).j5map")
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        if let data = try? enc.encode(targetMap) {
+        if let data = try? enc.encode(map) {
             try? data.write(to: url, options: .atomic)
             reloadSavedMapFiles()
         }
@@ -2217,6 +2359,7 @@ final class JukenStore: ObservableObject {
             showToast("Gagal membaca file map")
             return
         }
+        JukenBinaryCodec.repairLegacyB1Fields(&loaded)
         JukenBinaryCodec.refreshCRCs(&loaded)
         fileMap = loaded
         fileMapEcuB2Crc = nil

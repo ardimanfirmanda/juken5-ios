@@ -21,6 +21,9 @@ final class WiFiWebSocketTransport {
     private var fragOpcode: UInt8 = 0
     private var upgraded = false
     private var activeAttemptId: Int = 0
+    /// ESP32 yang mati mendadak tidak menutup TCP. Tanpa data masuk selama ini, koneksi dianggap putus.
+    private static let rxSilenceLimitSec: TimeInterval = 30
+    private var lastRxUptime: TimeInterval = 0
 
     private(set) var isConnected: Bool = false
 
@@ -212,6 +215,7 @@ final class WiFiWebSocketTransport {
     }
 
     private func handleIncomingTcpBytes(_ chunk: Data, attemptId: Int) {
+        lastRxUptime = ProcessInfo.processInfo.systemUptime
         rxBuffer.append(chunk)
         if rxBuffer.count > 2_097_152 {
             cleanupCurrentSocket()
@@ -360,6 +364,11 @@ final class WiFiWebSocketTransport {
         timer.schedule(deadline: .now() + 8.0, repeating: 8.0)
         timer.setEventHandler { [weak self] in
             guard let self, self.activeAttemptId == attemptId, self.upgraded, let conn = self.connection else { return }
+            if ProcessInfo.processInfo.systemUptime - self.lastRxUptime > Self.rxSilenceLimitSec {
+                self.cleanupCurrentSocket()
+                self.notifyDisconnect("ESP32 tidak merespons lewat Wi-Fi")
+                return
+            }
             let ping = Self.encodeClientFrame(payload: Data(), opcode: 0x09)
             conn.send(content: ping, completion: .contentProcessed { _ in })
         }

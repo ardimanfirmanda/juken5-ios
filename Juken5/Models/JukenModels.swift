@@ -319,7 +319,8 @@ struct JukenMapData: Codable, Equatable {
     var limiterRpm: Int
     var vvaRpm: Int
     var ignitionStartDeg: Double
-    var idleFuel: Int
+    /// Setpoint idle RPM (#B1#). nil = file dari versi < 3.4.4 yang salah membacanya sebagai "Idle Fuel %".
+    var idleRpmSet: Int? = nil
     var decelFuelTime: Double
     var ismStep: Int
     var jetFuelPump: Int
@@ -334,6 +335,11 @@ struct JukenMapData: Codable, Equatable {
     var crcB2: UInt32
     var rawB1: Data?
     var rawB2: Data?
+
+    var idleRpm: Int {
+        get { idleRpmSet ?? 1500 }
+        set { idleRpmSet = newValue }
+    }
 
     func index(row: Int, col: Int) -> Int {
         max(0, min(JukenAxes.rows - 1, row)) * JukenAxes.cols + max(0, min(JukenAxes.cols - 1, col))

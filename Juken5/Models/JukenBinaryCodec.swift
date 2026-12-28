@@ -18,12 +18,11 @@ enum JukenBinaryCodec {
     private static let b2AfrOffset  = 8971
 
     // Offsets terverifikasi pada frame #B1# (1022 B)
-    private static let b1FuelStartOffset = 8     // 16 x uint16 (/100 ms)
-    private static let b1FuelWarmOffset  = 40    // 16 x uint16 (/100 ms)
-    private static let b1IgnWarmOffset   = 72    // 16 x int16  (/10 deg)
-    private static let b1DwellOffset     = 216   // 61 x uint16 (/100 ms)
+    private static let b1FuelStartOffset = 8     // 16 x uint16 (/1000 ms)
+    private static let b1FuelWarmOffset  = 40    // 16 x int16  (/1000 ms)
+    private static let b1IgnWarmOffset   = 72    // 16 x int16  (/100 deg)
+    private static let b1DwellOffset     = 216   // 61 x uint16 (/1000 ms)
     private static let b1ScalarsOffset   = 582   // 128 x uint16
-    private static let b1TempBlockOffset = 902   // 32 x uint16
 
     // Tabel lookup 256-entri CRC-32 polinomial 0x04C11DB7 (identik bit-per-bit dengan hardware STM32, ~10x lebih cepat)
     private static let stm32CrcTable: [UInt32] = {
@@ -98,16 +97,16 @@ enum JukenBinaryCodec {
         map.crcB1 = stm32CRC32(payload)
 
         for i in 0..<16 {
-            let fs = Double(readU16(frame, b1FuelStartOffset + i * 2)) / 100.0
+            let fs = Double(readU16(frame, b1FuelStartOffset + i * 2)) / 1000.0
             if fs >= 0 && fs <= 30 { map.fuelStartMs[i] = fs }
-            let fw = Double(readU16(frame, b1FuelWarmOffset + i * 2)) / 100.0
-            if fw >= 0 && fw <= 30 { map.fuelWarmUpMs[i] = fw }
-            let iw = Double(readI16(frame, b1IgnWarmOffset + i * 2)) / 10.0
+            let fw = Double(readI16(frame, b1FuelWarmOffset + i * 2)) / 1000.0
+            if fw >= -30 && fw <= 30 { map.fuelWarmUpMs[i] = fw }
+            let iw = Double(readI16(frame, b1IgnWarmOffset + i * 2)) / 100.0
             if iw >= -20 && iw <= 60 { map.ignWarmUpDeg[i] = iw }
         }
 
         for c in 0..<JukenAxes.cols {
-            let dw = Double(readU16(frame, b1DwellOffset + c * 2)) / 100.0
+            let dw = Double(readU16(frame, b1DwellOffset + c * 2)) / 1000.0
             if dw >= 0.5 && dw <= 12.0 { map.dwellMs[c] = dw }
         }
 
@@ -123,24 +122,24 @@ enum JukenBinaryCodec {
         let vva = Int(readU16(frame, b1ScalarsOffset + 3 * 2))
         if vva >= 2000 && vva <= 15000 { map.vvaRpm = vva }
 
-        map.idleFuel = Int(readI16(frame, b1ScalarsOffset + 11 * 2))
+        map.idleRpm = Int(readU16(frame, b1ScalarsOffset + 11 * 2))
         let dec = Double(readU16(frame, b1ScalarsOffset + 12 * 2)) / 2.0
         if dec >= 0 && dec <= 30 { map.decelFuelTime = dec }
         map.ismStep = Int(readU16(frame, b1ScalarsOffset + 13 * 2))
 
-        let retT = Int(readU16(frame, b1ScalarsOffset + 30 * 2))
+        let retT = Int((Double(readU16(frame, b1ScalarsOffset + 30 * 2)) / 10.0).rounded())
         if retT >= 60 && retT <= 160 { map.overheatRetardTempC = retT }
-        let retA = Double(readU16(frame, b1ScalarsOffset + 31 * 2)) / 10.0
+        let retA = Double(readI16(frame, b1ScalarsOffset + 31 * 2)) / 100.0
         if retA >= 0 && retA <= 20 { map.overheatRetardDeg = retA }
 
-        map.jetFuelPump = Int(readU16(frame, b1ScalarsOffset + 37 * 2))
+        map.jetFuelPump = Int(readU16(frame, b1ScalarsOffset + 38 * 2))
         let jfw = Double(readU16(frame, b1ScalarsOffset + 39 * 2)) / 10.0
         if jfw >= 0 && jfw <= 30 { map.jetFuelWidth = jfw }
 
-        let ignStart = Double(readI16(frame, b1ScalarsOffset + 48 * 2)) / 10.0
+        let ignStart = Double(readU16(frame, b1ScalarsOffset + 48 * 2)) / 100.0
         if ignStart >= -10 && ignStart <= 35 { map.ignitionStartDeg = ignStart }
 
-        let fan = Int(readU16(frame, b1TempBlockOffset + 16 * 2))
+        let fan = Int((Double(readU16(frame, b1ScalarsOffset + 10 * 2)) / 10.0).rounded())
         if fan >= 60 && fan <= 130 { map.fanTempC = fan }
 
         map.updatedAt = Date()
@@ -192,27 +191,28 @@ enum JukenBinaryCodec {
             writeU16(&out, 6, 0x4A35)
         }
         for i in 0..<16 {
-            writeU16(&out, b1FuelStartOffset + i * 2, UInt16(max(0, min(3000, Int((map.fuelStartMs[i] * 100.0).rounded())))))
-            writeU16(&out, b1FuelWarmOffset + i * 2, UInt16(max(0, min(3000, Int((map.fuelWarmUpMs[i] * 100.0).rounded())))))
-            let iw = Int16(max(-200, min(600, Int((map.ignWarmUpDeg[i] * 10.0).rounded()))))
+            writeU16(&out, b1FuelStartOffset + i * 2, UInt16(max(0, min(30000, Int((map.fuelStartMs[i] * 1000.0).rounded())))))
+            let fw = Int16(max(-30000, min(30000, Int((map.fuelWarmUpMs[i] * 1000.0).rounded()))))
+            writeU16(&out, b1FuelWarmOffset + i * 2, UInt16(bitPattern: fw))
+            let iw = Int16(max(-2000, min(6000, Int((map.ignWarmUpDeg[i] * 100.0).rounded()))))
             writeU16(&out, b1IgnWarmOffset + i * 2, UInt16(bitPattern: iw))
         }
         for c in 0..<JukenAxes.cols {
-            writeU16(&out, b1DwellOffset + c * 2, UInt16(max(50, min(1200, Int((map.dwellMs[c] * 100.0).rounded())))))
+            writeU16(&out, b1DwellOffset + c * 2, UInt16(max(500, min(12000, Int((map.dwellMs[c] * 1000.0).rounded())))))
         }
         writeU16(&out, b1ScalarsOffset + 0 * 2, UInt16(max(0, min(4095, map.tpsMinRaw))))
         writeU16(&out, b1ScalarsOffset + 1 * 2, UInt16(max(0, min(4095, map.tpsMaxRaw))))
         writeU16(&out, b1ScalarsOffset + 2 * 2, UInt16(max(5000, min(16000, map.limiterRpm))))
         writeU16(&out, b1ScalarsOffset + 3 * 2, UInt16(max(2000, min(15000, map.vvaRpm))))
-        writeU16(&out, b1ScalarsOffset + 11 * 2, UInt16(bitPattern: Int16(max(-50, min(50, map.idleFuel)))))
+        writeU16(&out, b1ScalarsOffset + 11 * 2, UInt16(max(0, min(5000, map.idleRpm))))
         writeU16(&out, b1ScalarsOffset + 12 * 2, UInt16(max(0, min(60, Int((map.decelFuelTime * 2.0).rounded())))))
-        writeU16(&out, b1ScalarsOffset + 13 * 2, UInt16(max(0, min(200, map.ismStep))))
-        writeU16(&out, b1ScalarsOffset + 30 * 2, UInt16(max(60, min(150, map.overheatRetardTempC))))
-        writeU16(&out, b1ScalarsOffset + 31 * 2, UInt16(max(0, min(200, Int((map.overheatRetardDeg * 10.0).rounded())))))
-        writeU16(&out, b1ScalarsOffset + 37 * 2, UInt16(max(0, min(100, map.jetFuelPump))))
+        writeU16(&out, b1ScalarsOffset + 13 * 2, UInt16(max(0, min(250, map.ismStep))))
+        writeU16(&out, b1ScalarsOffset + 30 * 2, UInt16(max(60, min(150, map.overheatRetardTempC)) * 10))
+        writeU16(&out, b1ScalarsOffset + 31 * 2, UInt16(max(0, min(2000, Int((map.overheatRetardDeg * 100.0).rounded())))))
+        writeU16(&out, b1ScalarsOffset + 38 * 2, UInt16(max(0, min(500, map.jetFuelPump))))
         writeU16(&out, b1ScalarsOffset + 39 * 2, UInt16(max(0, min(300, Int((map.jetFuelWidth * 10.0).rounded())))))
-        writeU16(&out, b1ScalarsOffset + 48 * 2, UInt16(bitPattern: Int16(max(-100, min(350, Int((map.ignitionStartDeg * 10.0).rounded()))))))
-        writeU16(&out, b1TempBlockOffset + 16 * 2, UInt16(max(60, min(130, map.fanTempC))))
+        writeU16(&out, b1ScalarsOffset + 48 * 2, UInt16(max(0, min(3500, Int((map.ignitionStartDeg * 100.0).rounded())))))
+        writeU16(&out, b1ScalarsOffset + 10 * 2, UInt16(max(60, min(130, map.fanTempC)) * 10))
         return out
     }
 
@@ -244,6 +244,17 @@ enum JukenBinaryCodec {
             }
         }
         return out
+    }
+
+    /// File .j5map dari versi < 3.4.4 menyimpan kurva #B1# dengan skala keliru.
+    /// Bila frame mentahnya masih utuh (idle RPM wajar), baca ulang nilainya dari sana.
+    static func repairLegacyB1Fields(_ map: inout JukenMapData) {
+        guard map.idleRpmSet == nil, let raw = map.rawB1, raw.count == b1FrameSize else { return }
+        let idle = Int(readU16(raw, rawB1IdleRpmFrameOff))
+        guard idle >= 500 && idle <= 5000 else { return }
+        let savedAt = map.updatedAt
+        _ = decodeB1(raw, into: &map)
+        map.updatedAt = savedAt
     }
 
     static func refreshCRCs(_ map: inout JukenMapData) {

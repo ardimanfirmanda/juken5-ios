@@ -4,6 +4,7 @@ import UIKit
 @main
 struct Juken5App: App {
     @StateObject private var store = JukenStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         UIApplication.shared.isIdleTimerDisabled = true
@@ -28,6 +29,10 @@ struct Juken5App: App {
             MainRootTabView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
+                .onChange(of: scenePhase) { phase in
+                    if phase == .background { store.appDidEnterBackground() }
+                    if phase == .active { store.appDidBecomeActive() }
+                }
         }
     }
 }

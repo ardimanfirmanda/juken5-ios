@@ -424,7 +424,7 @@ struct FileDataManagerView: View {
             TextField("Nama file map", text: $newFileName)
             Button("Batal", role: .cancel) {}
             Button("Simpan") {
-                store.saveMapToDisk(store.currentMap, fileName: newFileName)
+                store.saveCurrentMap(fileName: newFileName)
                 store.showToast("Map berhasil disimpan di iPhone")
             }
         } message: {

@@ -377,23 +377,23 @@ struct IdleDecelJetView: View {
                 SourceSwitchHeader()
 
                 scalarStepperCard(
-                    title: "IDLE FUEL (KOREKSI LANGSAM)",
-                    subtitle: "Koreksi persentase semprotan bensin saat bukaan gas 0% di putaran stasioner.",
-                    valueText: "\(store.currentMap.idleFuel)%",
+                    title: "IDLE RPM (TARGET LANGSAM)",
+                    subtitle: "Target putaran mesin saat langsam yang dipakai ECU.",
+                    valueText: "\(store.currentMap.idleRpm) RPM",
                     accent: JukenTheme.green,
                     onTapValue: {
                         openManual(
-                            title: "IDLE FUEL",
-                            subtitle: "Koreksi bensin langsam pada TPS 0%",
-                            unit: "%",
-                            initial: Double(store.currentMap.idleFuel),
-                            min: -50, max: 50, decimals: 0
+                            title: "IDLE RPM",
+                            subtitle: "Target putaran langsam",
+                            unit: "RPM",
+                            initial: Double(store.currentMap.idleRpm),
+                            min: 900, max: 3500, decimals: 0
                         ) { v in
-                            store.updateCurrentMap { $0.idleFuel = Int(v.rounded()) }
+                            store.updateCurrentMap { $0.idleRpm = Int(v.rounded()) }
                         }
                     },
-                    onMinus: { store.updateCurrentMap { $0.idleFuel = max(-50, $0.idleFuel - 1) } },
-                    onPlus: { store.updateCurrentMap { $0.idleFuel = min(50, $0.idleFuel + 1) } }
+                    onMinus: { store.updateCurrentMap { $0.idleRpm = max(900, $0.idleRpm - 50) } },
+                    onPlus: { store.updateCurrentMap { $0.idleRpm = min(3500, $0.idleRpm + 50) } }
                 )
 
                 scalarStepperCard(
@@ -427,13 +427,13 @@ struct IdleDecelJetView: View {
                             subtitle: "Kepekaan deteksi sentakan bukaan TPS",
                             unit: "",
                             initial: Double(store.currentMap.jetFuelPump),
-                            min: 0, max: 100, decimals: 0
+                            min: 0, max: 500, decimals: 0
                         ) { v in
                             store.updateCurrentMap { $0.jetFuelPump = Int(v.rounded()) }
                         }
                     },
                     onMinus: { store.updateCurrentMap { $0.jetFuelPump = max(0, $0.jetFuelPump - 1) } },
-                    onPlus: { store.updateCurrentMap { $0.jetFuelPump = min(100, $0.jetFuelPump + 1) } }
+                    onPlus: { store.updateCurrentMap { $0.jetFuelPump = min(500, $0.jetFuelPump + 1) } }
                 )
 
                 scalarStepperCard(
@@ -771,7 +771,7 @@ struct DwellAndTpsView: View {
                                         unit: "ms",
                                         initial: store.currentMap.dwellMs[c],
                                         min: 1.0,
-                                        max: 6.0,
+                                        max: 12.0,
                                         decimals: 2
                                     ) { v in
                                         let rounded = (v * 100.0).rounded() / 100.0
@@ -792,7 +792,7 @@ struct DwellAndTpsView: View {
                                 onPlus: {
                                     store.updateCurrentMap {
                                         for k in max(0, c - 1)...min(60, c + 2) {
-                                            $0.dwellMs[k] = min(6.0, (($0.dwellMs[k] + 0.10) * 100).rounded() / 100)
+                                            $0.dwellMs[k] = min(12.0, (($0.dwellMs[k] + 0.10) * 100).rounded() / 100)
                                         }
                                     }
                                 }
