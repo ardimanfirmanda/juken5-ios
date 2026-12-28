@@ -892,7 +892,7 @@ struct AutoTuneWriteConfirmSheet: View {
         let rpmTooHigh = !store.isSafeRpmForWrite
         let coreMismatch = store.live.ecuCore != 0 && store.ecuLoadedCore != 0 && store.live.ecuCore != store.ecuLoadedCore
         let canSend = store.isConnected
-            && sum.count > 0
+            && store.pendingAutoTuneFuelDiffCount > 0
             && !rpmTooHigh
             && !coreMismatch
             && (!engineRunning || confirmRunningEngine)

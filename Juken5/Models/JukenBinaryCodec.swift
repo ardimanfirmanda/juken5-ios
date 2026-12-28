@@ -494,4 +494,30 @@ enum JukenBinaryCodec {
         let crc = stm32CRC32(payload)
         return (out, payload, crc, changed)
     }
+
+    /// Pindahkan Fuel Correction hasil Auto Tune ke dasar map harian (tanpa efek Shortcut).
+    /// Sel yang sedang diubah Shortcut dilewati: AFR-nya diukur dengan efek aktif, jadi tidak mewakili map harian.
+    static func mergeTunedFuelCorrection(
+        base: Data,
+        state: ShortcutActiveState,
+        writtenB2: Data
+    ) -> (frame: Data, skippedCells: Int)? {
+        guard base.count == b2FrameSize, writtenB2.count == b2FrameSize else { return nil }
+        var out = Data(base)
+        let overlay = Data(buildPatchedB2(from: base, state: state).frame)
+        let written = Data(writtenB2)
+        var skipped = 0
+        for idx in 0..<JukenAxes.cellCount {
+            let corr = b2CorrOffset + idx
+            let ign = b2IgnOffset + idx * 2
+            let touchedByShortcut = overlay[corr] != out[corr]
+                || readU16(overlay, ign) != readU16(out, ign)
+            if touchedByShortcut {
+                if written[corr] != overlay[corr] { skipped += 1 }
+            } else {
+                out[corr] = written[corr]
+            }
+        }
+        return (out, skipped)
+    }
 }

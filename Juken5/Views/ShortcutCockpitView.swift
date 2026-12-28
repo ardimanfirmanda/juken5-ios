@@ -69,7 +69,7 @@ struct ShortcutCockpitView: View {
                     Task { await store.captureGoldenBackupFromEcu() }
                 }
             } message: {
-                Text("Backfire atau Timing Kuda sedang aktif. Kembalikan map asli dulu sebelum mengambil backup baru, supaya backup tidak berisi efek.")
+                Text("Backfire atau Timing Kuda sedang aktif, atau tulis terakhir terputus. Kembalikan map asli dulu sebelum mengambil backup baru, supaya backup tidak berisi efek.")
             }
             .alert("Kembalikan map harian asli?", isPresented: $confirmRestoreAlert) {
                 Button("Batal", role: .cancel) {}
@@ -77,7 +77,8 @@ struct ShortcutCockpitView: View {
                     Task { await store.restoreOriginalGoldenBackup() }
                 }
             } message: {
-                Text("Backfire dan Timing Kuda akan dimatikan. Map harian dari backup ditulis ulang ke ECU lalu diperiksa.")
+                Text("Backfire dan Timing Kuda akan dimatikan. Map harian dari backup ditulis ulang ke ECU lalu diperiksa."
+                    + (store.ecuWriteRecord.tunedBaseB2 != nil ? " Koreksi Auto Tune setelah backup ikut hilang." : ""))
             }
         }
     }
@@ -283,7 +284,7 @@ struct ShortcutCockpitView: View {
                         .disabled(store.isWritingEcu || store.isGettingMap || !store.isConnected)
 
                         Button {
-                            if store.appliedShortcutState.hasAnyActiveModification {
+                            if store.appliedShortcutState.hasAnyActiveModification || store.ecuWriteRecord.shortcutInterrupted {
                                 confirmRebackupAlert = true
                             } else {
                                 Task { await store.captureGoldenBackupFromEcu() }
@@ -485,7 +486,9 @@ struct ShortcutCockpitView: View {
         let title = !connected ? "SAMBUNGKAN ESP32 DULU" : (!safe ? "TURUNKAN RPM DULU" : "TERAPKAN KE ECU")
         let subtitle = !connected
             ? "Pilihan tetap tersimpan, tinggal sambungkan"
-            : (!safe ? "Lepas gas ke langsam atau matikan mesin" : "Ditulis aman lalu diperiksa, sekitar 3 sampai 6 detik")
+            : (!safe ? "Lepas gas ke langsam atau matikan mesin" : (store.ecuWriteRecord.shortcutInterrupted
+                    ? "Tulis terakhir terputus, terapkan lagi agar ECU sesuai"
+                    : "Ditulis aman lalu diperiksa, sekitar 3 sampai 6 detik"))
         let bg: Color = !connected ? JukenTheme.surfaceElevated : (!safe ? JukenTheme.red : JukenTheme.amber)
         let fg: Color = !connected ? JukenTheme.textMuted : .black
 

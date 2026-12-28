@@ -150,6 +150,8 @@ final class JukenStore: ObservableObject {
     @Published var goldenBackup: GoldenEcuBackup? = nil
     @Published var shortcutState: ShortcutActiveState = ShortcutActiveState()
     @Published var appliedShortcutState: ShortcutActiveState = ShortcutActiveState()
+    /// Catatan isi ECU yang ditulis aplikasi ini (dasar Shortcut hasil Auto Tune + tulis yang terputus).
+    @Published private(set) var ecuWriteRecord: EcuWriteRecord = EcuWriteRecord()
     @Published var isWritingEcu: Bool = false
     @Published var writeProgress: Double = 0.0
     @Published var writeStatusText: String = ""
@@ -237,6 +239,8 @@ final class JukenStore: ObservableObject {
     private var fileMapStats: MapSummaryStats = MapSummaryStats()
     private var crcDebounceTask: Task<Void, Never>? = nil
     private var fileMapCrcDirty: Bool = false
+    /// CRC #B2# map ECU yang menjadi asal FILE DATA. nil = preset / file, tidak boleh dikirim ke ECU.
+    private var fileMapEcuB2Crc: UInt32? = nil
     private var lastA603TraceTime: TimeInterval = 0
 
     private static let traceTimeFormatter: DateFormatter = {
@@ -257,7 +261,9 @@ final class JukenStore: ObservableObject {
     private var packetCounter: Int = 0
     private var keepAliveTickCount: Int = 0
     private var lastHzCheck: Date = Date()
-    private var waiters: [String: CheckedContinuation<Void, Error>] = [:]
+    /// Setiap penantian punya id agar timer penantian lama tidak menggagalkan penantian baru untuk token yang sama.
+    private var waiters: [String: (id: Int, cont: CheckedContinuation<Void, Error>)] = [:]
+    private var waiterSeq: Int = 0
 
     private var recStartDate: Date = Date()
     private var recSamplesBuf: [LogSample] = []
@@ -331,6 +337,8 @@ final class JukenStore: ObservableObject {
         copy.name = "\(ecuMap.ecuModelName) (Salinan ECU)"
         copy.updatedAt = Date()
         fileMap = copy
+        fileMapEcuB2Crc = hasLoadedEcuMap ? ecuMap.crcB2 : nil
+        autoTuneUndoFuelCorrection = nil
         fileMapCrcDirty = false
         fileMapStats = ecuMapStats
         activeSource = .fileData
@@ -339,6 +347,8 @@ final class JukenStore: ObservableObject {
 
     func loadPresetOriginal() {
         fileMap = JukenPresets.vario125KzrOriginal()
+        fileMapEcuB2Crc = nil
+        autoTuneUndoFuelCorrection = nil
         fileMapCrcDirty = false
         fileMapStats = MapSummaryStats.compute(from: fileMap)
         activeSource = .fileData
@@ -347,6 +357,8 @@ final class JukenStore: ObservableObject {
 
     func loadPresetRecommendedSafe() {
         fileMap = JukenPresets.vario125KzrRecommendedSafe()
+        fileMapEcuB2Crc = nil
+        autoTuneUndoFuelCorrection = nil
         fileMapCrcDirty = false
         fileMapStats = MapSummaryStats.compute(from: fileMap)
         activeSource = .fileData
@@ -782,6 +794,9 @@ final class JukenStore: ObservableObject {
             ecuMap.updatedAt = Date()
             hasLoadedEcuMap = true
             ecuLoadedCore = activeCore
+            if let reported = lastReportedMapCrc, reported == ecuMap.crcB2 {
+                adoptPendingTunedBase(ifEcuB2Crc: reported)
+            }
             autoTuneEngine.bind(key: AutoTuneMapKey(core: activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
             autoTuneLastVerdict = autoTuneEngine.lastVerdict
             autoTuneRevision &+= 1
@@ -848,34 +863,36 @@ final class JukenStore: ObservableObject {
 
     private func waitForToken(_ token: String, timeoutSec: Double) async throws {
         if let prev = waiters.removeValue(forKey: token) {
-            prev.resume(throwing: CancellationError())
+            prev.cont.resume(throwing: CancellationError())
         }
+        waiterSeq += 1
+        let waiterId = waiterSeq
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            waiters[token] = cont
+            waiters[token] = (id: waiterId, cont: cont)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(timeoutSec * 1_000_000_000))
-                if let pending = self?.waiters.removeValue(forKey: token) {
-                    pending.resume(throwing: NSError(domain: "JukenTimeout", code: -1, userInfo: [NSLocalizedDescriptionKey: "Timeout menunggu \(token)"]))
-                }
+                guard let self, let pending = self.waiters[token], pending.id == waiterId else { return }
+                self.waiters.removeValue(forKey: token)
+                pending.cont.resume(throwing: NSError(domain: "JukenTimeout", code: -1, userInfo: [NSLocalizedDescriptionKey: "Timeout menunggu \(token)"]))
             }
         }
     }
 
     private func resolveWaiter(_ token: String) {
         if let w = waiters.removeValue(forKey: token) {
-            w.resume()
+            w.cont.resume()
         }
     }
 
     private func rejectWaiter(_ token: String, message: String) {
         if let w = waiters.removeValue(forKey: token) {
-            w.resume(throwing: NSError(domain: "JukenWrite", code: -10, userInfo: [NSLocalizedDescriptionKey: message]))
+            w.cont.resume(throwing: NSError(domain: "JukenWrite", code: -10, userInfo: [NSLocalizedDescriptionKey: message]))
         }
     }
 
     private func rejectWaiter(_ token: String, error: Error) {
         if let w = waiters.removeValue(forKey: token) {
-            w.resume(throwing: error)
+            w.cont.resume(throwing: error)
         }
     }
 
@@ -883,8 +900,8 @@ final class JukenStore: ObservableObject {
         finishPinPrompt(with: nil)
         let all = waiters
         waiters.removeAll()
-        for (_, cont) in all {
-            cont.resume(throwing: NSError(domain: "JukenDisconnect", code: -2, userInfo: [NSLocalizedDescriptionKey: msg]))
+        for (_, w) in all {
+            w.cont.resume(throwing: NSError(domain: "JukenDisconnect", code: -2, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
     }
 
@@ -1521,6 +1538,10 @@ final class JukenStore: ObservableObject {
         backupsDir.appendingPathComponent("ShortcutActiveState.json")
     }
 
+    private var ecuWriteRecordUrl: URL {
+        backupsDir.appendingPathComponent("EcuWriteRecord.json")
+    }
+
     private func loadGoldenBackupAndShortcutState() {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -1535,10 +1556,36 @@ final class JukenStore: ObservableObject {
             shortcutState = st
             appliedShortcutState = st
         }
+        if let golden = goldenBackup {
+            if let d = try? Data(contentsOf: ecuWriteRecordUrl),
+               let rec = try? dec.decode(EcuWriteRecord.self, from: d),
+               rec.belongs(to: golden) {
+                ecuWriteRecord = rec
+            } else {
+                // Backup dari versi lama belum punya catatan: mulai kosong, terikat pada backup ini
+                ecuWriteRecord = EcuWriteRecord(golden: golden)
+            }
+        }
+    }
+
+    private func updateEcuWriteRecord(_ mutate: (inout EcuWriteRecord) -> Void) {
+        var next = ecuWriteRecord
+        mutate(&next)
+        ecuWriteRecord = next
+        if let d = try? JSONEncoder().encode(next) {
+            try? d.write(to: ecuWriteRecordUrl, options: .atomic)
+        }
+    }
+
+    /// Tulis Auto Tune yang balasannya hilang ternyata berhasil: jadikan dasar Shortcut.
+    private func adoptPendingTunedBase(ifEcuB2Crc crc: UInt32) {
+        guard ecuWriteRecord.pendingB2Crc == crc else { return }
+        updateEcuWriteRecord { $0.commitPendingTune() }
     }
 
     private func persistGoldenBackup(_ backup: GoldenEcuBackup) {
         goldenBackup = backup
+        updateEcuWriteRecord { $0 = EcuWriteRecord(golden: backup) }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         if let d = try? enc.encode(backup) {
@@ -1599,7 +1646,24 @@ final class JukenStore: ObservableObject {
     }
 
     var hasPendingShortcutChanges: Bool {
-        shortcutState != appliedShortcutState
+        shortcutState != appliedShortcutState || ecuWriteRecord.shortcutInterrupted
+    }
+
+    /// Membaca CRC-32 #B1# dan #B2# yang benar-benar ada di ECU saat ini (hanya baca).
+    private func readEcuCrcPair() async throws -> (b1: UInt32, b2: UInt32) {
+        sendCommand("160B")
+        defer { sendCommand("160A") }
+        try? await waitForToken("1A00", timeoutSec: 0.8)
+        try? await Task.sleep(nanoseconds: 65_000_000)
+        assembler.reset()
+        lastReportedCalCrc = nil
+        lastReportedMapCrc = nil
+        sendCommand("1500")
+        try await waitForToken("9500", timeoutSec: 3.0)
+        guard let b1 = lastReportedCalCrc, let b2 = lastReportedMapCrc else {
+            throw NSError(domain: "JukenWrite", code: -13, userInfo: [NSLocalizedDescriptionKey: "CRC map ECU tidak terbaca. ECU tidak diubah."])
+        }
+        return (b1, b2)
     }
 
     /// Mengambil & mengunci Backup Asli ECU dengan verifikasi ketat CRC-32 B1 & B2 terhadap balasan 9500.
@@ -1838,7 +1902,8 @@ final class JukenStore: ObservableObject {
         payload: Data,
         expectedCrc: UInt32,
         progressStart: Double,
-        progressSpan: Double
+        progressSpan: Double,
+        willCommit: @MainActor () -> Void
     ) async throws {
         let crcHex = JukenBinaryCodec.hexCRC(expectedCrc)
         let partName = (tag == "B1") ? "pengaturan" : "tabel map"
@@ -1878,6 +1943,8 @@ final class JukenStore: ObservableObject {
 
         writeProgress = progressStart + progressSpan * 0.42
         writeStatusText = "Menulis \(partName) ke ECU..."
+        // Mulai titik ini isi ECU bisa berubah walau balasannya tidak pernah sampai
+        willCommit()
         sendCommand("@ESP:W_COMMIT;\(tag);\(crcHex)")
         try await waitForToken("W_DONE", timeoutSec: tag == "B1" ? 11.0 : 24.0)
 
@@ -1913,29 +1980,12 @@ final class JukenStore: ObservableObject {
         guard let golden = goldenBackup else { return }
         guard await verifyActiveCoreMatchesBackup(golden) else { return }
 
-        let prevB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: appliedShortcutState)
-        let nextB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: shortcutState)
-        let prevB2 = JukenBinaryCodec.buildPatchedB2(from: golden.rawB2, state: appliedShortcutState)
-        let nextB2 = JukenBinaryCodec.buildPatchedB2(from: golden.rawB2, state: shortcutState)
-
-        let needB1 = (nextB1.crc != prevB1.crc) || !hasLoadedEcuMap
-        let needB2 = (nextB2.crc != prevB2.crc)
-
-        if !needB1 && !needB2 {
-            persistShortcutState(shortcutState)
-            showToast("Setelan Shortcut sudah aktif di ECU")
-            return
-        }
+        // Kunci pilihan saat ini agar perubahan UI di tengah proses tidak ikut tercatat
+        let target = shortcutState
 
         isWritingEcu = true
-        autoTuneEngine.unconfirm()
-        if autoTuneRecording {
-            autoTuneRecording = false
-            autoTuneEngine.recording = false
-        }
-        autoTuneRevision &+= 1
-        writeProgress = 0.03
-        writeStatusText = "Menyiapkan perubahan..."
+        writeProgress = 0.02
+        writeStatusText = "Memeriksa map di ECU..."
         stopKeepAlive()
 
         defer {
@@ -1945,54 +1995,92 @@ final class JukenStore: ObservableObject {
         }
 
         do {
-            if needB1 && needB2 {
+            // Bandingkan dengan isi ECU yang sebenarnya, bukan dengan catatan aplikasi
+            let ecuCrc = try await readEcuCrcPair()
+            adoptPendingTunedBase(ifEcuB2Crc: ecuCrc.b2)
+            let record = ecuWriteRecord
+            let baseB2 = record.tunedBaseB2 ?? golden.rawB2
+            let clean = ShortcutActiveState()
+
+            let prevB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: appliedShortcutState)
+            let nextB1 = JukenBinaryCodec.buildPatchedB1(from: golden.rawB1, state: target)
+            let prevB2 = JukenBinaryCodec.buildPatchedB2(from: baseB2, state: appliedShortcutState)
+            let nextB2 = JukenBinaryCodec.buildPatchedB2(from: baseB2, state: target)
+
+            let needB1 = try EcuWriteRecord.needsWrite(
+                ecuCrc: ecuCrc.b1, prevCrc: prevB1.crc, nextCrc: nextB1.crc,
+                otherKnownCrcs: [golden.crcB1],
+                allowUnknown: record.shortcutInterrupted
+            )
+            var knownB2: [UInt32] = [JukenBinaryCodec.buildPatchedB2(from: baseB2, state: clean).crc]
+            if let tuned = record.tunedEcuB2Crc { knownB2.append(tuned) }
+            let needB2 = try EcuWriteRecord.needsWrite(
+                ecuCrc: ecuCrc.b2, prevCrc: prevB2.crc, nextCrc: nextB2.crc,
+                otherKnownCrcs: knownB2,
+                allowUnknown: record.shortcutInterrupted || record.pendingB2Crc != nil
+            )
+
+            let needsAnyWrite = needB1 || needB2
+            if needsAnyWrite {
+                autoTuneEngine.unconfirm()
+                if autoTuneRecording {
+                    autoTuneRecording = false
+                    autoTuneEngine.recording = false
+                }
+                autoTuneRevision &+= 1
+            }
+            writeProgress = 0.03
+            writeStatusText = "Menyiapkan perubahan..."
+
+            let markInterrupted: @MainActor () -> Void = { [self] in
+                updateEcuWriteRecord { $0.shortcutInterrupted = true }
+            }
+            if needB1 {
                 try await transmitStagedBlockToEsp(
                     tag: "B1",
                     payload: nextB1.payload,
                     expectedCrc: nextB1.crc,
                     progressStart: 0.04,
-                    progressSpan: 0.24
+                    progressSpan: needB2 ? 0.24 : 0.94,
+                    willCommit: markInterrupted
                 )
+            }
+            if needB1 || ecuCrc.b1 == nextB1.crc {
                 _ = JukenBinaryCodec.decodeB1(nextB1.frame, into: &ecuMap)
-
+            }
+            if needB2 {
                 try await transmitStagedBlockToEsp(
                     tag: "B2",
                     payload: nextB2.payload,
                     expectedCrc: nextB2.crc,
-                    progressStart: 0.28,
-                    progressSpan: 0.70
+                    progressStart: needB1 ? 0.28 : 0.04,
+                    progressSpan: needB1 ? 0.70 : 0.94,
+                    willCommit: markInterrupted
                 )
-                _ = JukenBinaryCodec.decodeB2(nextB2.frame, into: &ecuMap)
-            } else if needB1 {
-                try await transmitStagedBlockToEsp(
-                    tag: "B1",
-                    payload: nextB1.payload,
-                    expectedCrc: nextB1.crc,
-                    progressStart: 0.05,
-                    progressSpan: 0.93
-                )
-                _ = JukenBinaryCodec.decodeB1(nextB1.frame, into: &ecuMap)
-            } else if needB2 {
-                try await transmitStagedBlockToEsp(
-                    tag: "B2",
-                    payload: nextB2.payload,
-                    expectedCrc: nextB2.crc,
-                    progressStart: 0.05,
-                    progressSpan: 0.93
-                )
+            }
+            if needB2 || ecuCrc.b2 == nextB2.crc {
                 _ = JukenBinaryCodec.decodeB2(nextB2.frame, into: &ecuMap)
             }
 
+            updateEcuWriteRecord { $0.finishShortcutWrite(wroteB2: needB2) }
             ecuMapStats = MapSummaryStats.compute(from: ecuMap)
-            crcVerified = true
-            ecuLoadedCore = golden.activeCore
-            autoTuneEngine.bind(key: AutoTuneMapKey(core: golden.activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
-            autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            // Ikat Auto Tune hanya bila ecuMap di aplikasi persis sama dengan isi ECU
+            let ecuB1Now = needB1 ? nextB1.crc : ecuCrc.b1
+            let ecuB2Now = needB2 ? nextB2.crc : ecuCrc.b2
+            crcVerified = ecuMap.crcB1 == ecuB1Now && ecuMap.crcB2 == ecuB2Now
+            if crcVerified {
+                hasLoadedEcuMap = true
+                ecuLoadedCore = golden.activeCore
+                autoTuneEngine.bind(key: AutoTuneMapKey(core: golden.activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
+                autoTuneLastVerdict = autoTuneEngine.lastVerdict
+            }
             autoTuneRevision &+= 1
-            persistShortcutState(shortcutState)
+            persistShortcutState(target)
             writeProgress = 1.0
             writeStatusText = "SHORTCUT AKTIF DAN TERVERIFIKASI"
-            showToast("Shortcut aktif di ECU dan sudah diverifikasi")
+            showToast(needsAnyWrite
+                ? "Shortcut aktif di ECU dan sudah diverifikasi"
+                : "Setelan Shortcut sudah aktif di ECU")
         } catch {
             sendCommand("@ESP:W_ABORT", log: false)
             writeStatusText = "Dibatalkan: \(error.localizedDescription)"
@@ -2037,13 +2125,18 @@ final class JukenStore: ObservableObject {
             recomputeActiveChannel(triggerHandshakeIfNeeded: false)
         }
 
+        let markInterrupted: @MainActor () -> Void = { [self] in
+            updateEcuWriteRecord { $0.shortcutInterrupted = true }
+        }
+
         do {
             try await transmitStagedBlockToEsp(
                 tag: "B1",
                 payload: b1Payload,
                 expectedCrc: golden.crcB1,
                 progressStart: 0.04,
-                progressSpan: 0.24
+                progressSpan: 0.24,
+                willCommit: markInterrupted
             )
             _ = JukenBinaryCodec.decodeB1(golden.rawB1, into: &ecuMap)
 
@@ -2052,7 +2145,8 @@ final class JukenStore: ObservableObject {
                 payload: b2Payload,
                 expectedCrc: golden.crcB2,
                 progressStart: 0.28,
-                progressSpan: 0.70
+                progressSpan: 0.70,
+                willCommit: markInterrupted
             )
             _ = JukenBinaryCodec.decodeB2(golden.rawB2, into: &ecuMap)
 
@@ -2062,6 +2156,7 @@ final class JukenStore: ObservableObject {
             autoTuneEngine.bind(key: AutoTuneMapKey(core: golden.activeCore, b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2))
             autoTuneLastVerdict = autoTuneEngine.lastVerdict
             autoTuneRevision &+= 1
+            updateEcuWriteRecord { $0 = EcuWriteRecord(golden: golden) }
             let clean = ShortcutActiveState()
             shortcutState = clean
             persistShortcutState(clean)
@@ -2124,6 +2219,8 @@ final class JukenStore: ObservableObject {
         }
         JukenBinaryCodec.refreshCRCs(&loaded)
         fileMap = loaded
+        fileMapEcuB2Crc = nil
+        autoTuneUndoFuelCorrection = nil
         fileMapCrcDirty = false
         fileMapStats = MapSummaryStats.compute(from: loaded)
         activeSource = .fileData
@@ -2293,8 +2390,13 @@ final class JukenStore: ObservableObject {
         autoTuneEngine.exportCSV(for: ecuMap)
     }
 
+    /// FILE DATA hanya boleh dikirim bila berasal dari map ECU yang sedang terbaca, bukan preset atau file lain.
+    private var fileMapDerivesFromEcu: Bool {
+        hasLoadedEcuMap && fileMapEcuB2Crc == ecuMap.crcB2
+    }
+
     var pendingAutoTuneFuelDiffCount: Int {
-        guard hasLoadedEcuMap, ecuMap.rawB2?.count == JukenBinaryCodec.b2FrameSize else { return 0 }
+        guard fileMapDerivesFromEcu, ecuMap.rawB2?.count == JukenBinaryCodec.b2FrameSize else { return 0 }
         var diff = 0
         for i in 0..<JukenAxes.cellCount where fileMap.fuelCorrection[i] != ecuMap.fuelCorrection[i] {
             diff += 1
@@ -2310,16 +2412,17 @@ final class JukenStore: ObservableObject {
             return 0
         }
 
-        // Simpan snapshot sebelumnya agar selalu bisa diurungkan 1 klik
-        autoTuneUndoFuelCorrection = fileMap.fuelCorrection
-
-        // Bila FILE DATA belum diselaraskan dengan map ECU aktif, jadikan salinan ECU sebagai dasar
-        if fileMap.rawB2 == nil || fileMap.crcB1 != ecuMap.crcB1 {
+        // Bila FILE DATA bukan turunan map ECU aktif, jadikan salinan ECU sebagai dasar
+        if !fileMapDerivesFromEcu {
             var baseCopy = ecuMap
             baseCopy.name = "\(ecuMap.ecuModelName) (Auto Tune)"
             baseCopy.updatedAt = Date()
             fileMap = baseCopy
+            fileMapEcuB2Crc = ecuMap.crcB2
         }
+
+        // Snapshot diambil setelah dasar dipastikan, supaya URUNGKAN tidak mencampur koreksi dari map lain
+        autoTuneUndoFuelCorrection = fileMap.fuelCorrection
 
         let changed = autoTuneEngine.apply(ecuMap: ecuMap, into: &fileMap)
         if changed == 0 {
@@ -2360,6 +2463,10 @@ final class JukenStore: ObservableObject {
             showToast("Jalankan GET MAP dulu sebelum mengirim Fuel Correction ke ECU")
             return
         }
+        guard fileMapDerivesFromEcu else {
+            showToast("FILE DATA bukan salinan map ECU ini. Terapkan saran Auto Tune atau salin ECU ke FILE DATA dulu.")
+            return
+        }
         guard ecuLoadedCore == 1 || ecuLoadedCore == 2 else {
             showToast("Core saat GET MAP belum tercatat. Jalankan GET MAP ulang.")
             return
@@ -2391,6 +2498,20 @@ final class JukenStore: ObservableObject {
             return
         }
 
+        // Hitung dasar Shortcut baru agar koreksi ini tidak hilang saat Shortcut diubah nanti
+        let tunedBase: (frame: Data, skippedCells: Int)?
+        if let golden = goldenBackup, golden.activeCore == ecuLoadedCore {
+            tunedBase = ecuWriteRecord.makeTunedBase(
+                goldenB2: golden.rawB2,
+                state: appliedShortcutState,
+                previousEcuB2Crc: ecuMap.crcB2,
+                writtenB2: patched.frame
+            )
+        } else {
+            tunedBase = nil
+        }
+        let previousB2Crc = ecuMap.crcB2
+
         isWritingEcu = true
         autoTuneEngine.unconfirm()
         if autoTuneRecording {
@@ -2414,9 +2535,18 @@ final class JukenStore: ObservableObject {
                 payload: patched.payload,
                 expectedCrc: patched.crc,
                 progressStart: 0.05,
-                progressSpan: 0.93
+                progressSpan: 0.93,
+                willCommit: { [self] in
+                    guard let tunedBase else { return }
+                    updateEcuWriteRecord {
+                        $0.pendingTunedBaseB2 = tunedBase.frame
+                        $0.pendingB2Crc = patched.crc
+                    }
+                }
             )
+            adoptPendingTunedBase(ifEcuB2Crc: patched.crc)
             _ = JukenBinaryCodec.decodeB2(patched.frame, into: &ecuMap)
+            if fileMapEcuB2Crc == previousB2Crc { fileMapEcuB2Crc = ecuMap.crcB2 }
             ecuMapStats = MapSummaryStats.compute(from: ecuMap)
             crcVerified = true
             autoTuneUndoFuelCorrection = nil
@@ -2427,7 +2557,11 @@ final class JukenStore: ObservableObject {
 
             writeProgress = 1.0
             writeStatusText = "FUEL CORRECTION B2 BERHASIL DITULIS"
-            showToast("\(patched.changedCells) sel Fuel Correction berhasil ditulis ke Core \(ecuLoadedCore). Sampel AFR direset untuk putaran berikutnya.")
+            var doneMessage = "\(patched.changedCells) sel Fuel Correction berhasil ditulis ke Core \(ecuLoadedCore). Sampel AFR direset untuk putaran berikutnya."
+            if let skipped = tunedBase?.skippedCells, skipped > 0 {
+                doneMessage += " \(skipped) sel di area Shortcut hanya berlaku sampai Shortcut diubah."
+            }
+            showToast(doneMessage)
         } catch {
             sendCommand("@ESP:W_ABORT", log: false)
             writeStatusText = "Gagal Tulis B2: \(error.localizedDescription)"
