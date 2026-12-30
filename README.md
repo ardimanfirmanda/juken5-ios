@@ -33,3 +33,6 @@ https://raw.githubusercontent.com/ardimanfirmanda/juken5-ios/main/source.json
 ```
 
 Setelah ditambahkan, setiap kali ada rilis baru di GitHub Actions, Anda cukup refresh source di Mango / ESign / KSign lalu tekan **Download / Update** dan tanda tangani langsung dari iPhone tanpa perlu buka GitHub atau memakai Sideloadly di laptop.
+
+## Aplikasi Lain di Source Ini: Locus
+[Locus](https://github.com/ChrisMack32/Locus) (simulasi lokasi GPS, iOS 18+, lisensi MIT, buatan ChrisMack32) ikut tersedia di URL Source yang sama. IPA di-build oleh `.github/workflows/build-locus.yml` dari commit di `locus/upstream-commit.txt`. Untuk memperbarui Locus, ganti isi file itu dengan hash commit baru lalu push ke `main`. Panduan pairing dan LocalDevVPN ada di [SETUP.md Locus](https://github.com/ChrisMack32/Locus/blob/main/SETUP.md).
