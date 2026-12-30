@@ -6,8 +6,6 @@ on:
     paths-ignore:
       - 'source.json'
       - 'README.md'
-      - 'locus/**'
-      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:

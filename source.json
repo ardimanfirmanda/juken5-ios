@@ -79,40 +79,6 @@
           "NSLocalNetworkUsageDescription": "Alt Juken+ terhubung ke ESP32 (Wi-Fi Juken5-Logger) untuk membaca data ECU."
         }
       }
-    },
-    {
-      "name": "Locus",
-      "bundleIdentifier": "com.chrismack.locus",
-      "developerName": "ChrisMack32",
-      "subtitle": "Simulasi lokasi GPS iPhone",
-      "localizedDescription": "Aplikasi open source (MIT) untuk simulasi lokasi GPS lewat layanan developer Apple: teleport di peta, joystick, rute, dan GPX. Butuh iOS 18+, LocalDevVPN, dan pairing (langsung di iPhone pada iOS 27, atau file RPPairing pada iOS 18-26). Sumber: https://github.com/ChrisMack32/Locus",
-      "iconURL": "https://raw.githubusercontent.com/ardimanfirmanda/juken5-ios/main/locus/icon.png",
-      "category": "utilities",
-      "beta": false,
-      "version": "1.0.3",
-      "versionDate": "2026-12-30T15:53:12Z",
-      "versionDescription": "Locus v1.0.3 (build 4) dari sumber resmi ChrisMack32/Locus",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/locus-v1.0.3-b4/Locus-v1.0.3-b4.ipa",
-      "size": 7129960,
-      "versions": [
-        {
-          "version": "1.0.3",
-          "buildVersion": "4",
-          "date": "2026-12-30T15:53:12Z",
-          "localizedDescription": "Locus v1.0.3 (build 4) dari sumber resmi ChrisMack32/Locus",
-          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/locus-v1.0.3-b4/Locus-v1.0.3-b4.ipa",
-          "size": 7129960,
-          "minOSVersion": "18.0"
-        }
-      ],
-      "appPermissions": {
-        "entitlements": [],
-        "privacy": {
-          "NSLocationWhenInUseUsageDescription": "Locus uses your real location so you can aim the map and return home after teleporting.",
-          "NSLocationAlwaysAndWhenInUseUsageDescription": "Locus keeps a light location session alive so simulated GPS can stay active in the background.",
-          "NSLocalNetworkUsageDescription": "Locus uses the local network to advertise as a pairable host (iOS 27 pairing) and to reach the developer tunnel (LocalDevVPN) for GPS override."
-        }
-      }
     }
   ],
   "news": []
