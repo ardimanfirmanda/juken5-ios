@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.5.2",
-      "versionDate": "2027-01-01T19:57:16Z",
-      "versionDescription": "feat: grafik dyno langsung saat tarikan, menu utama lebih ringkas (v3.5.2)",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.5.2-b20/AltJukenPlus-v3.5.2-b20.ipa",
-      "size": 1737418,
+      "version": "3.5.3",
+      "versionDate": "2027-01-01T20:13:25Z",
+      "versionDescription": "perf: tabel live, Auto Tune, dan log lebih ringan (v3.5.3)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.5.3-b21/AltJukenPlus-v3.5.3-b21.ipa",
+      "size": 1770018,
       "versions": [
+        {
+          "version": "3.5.3",
+          "buildVersion": "21",
+          "date": "2027-01-01T20:13:25Z",
+          "localizedDescription": "perf: tabel live, Auto Tune, dan log lebih ringan (v3.5.3)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.5.3-b21/AltJukenPlus-v3.5.3-b21.ipa",
+          "size": 1770018,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.5.2",
           "buildVersion": "20",
