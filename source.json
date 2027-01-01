@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.4.4",
-      "versionDate": "2026-12-28T19:10:46Z",
-      "versionDescription": "fix: skala nilai B1, verifikasi GET MAP, preset Safe, dan sambung ulang otomatis (v3.4.4)",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.4-b16/AltJukenPlus-v3.4.4-b16.ipa",
-      "size": 1562239,
+      "version": "3.4.5",
+      "versionDate": "2027-01-01T17:00:41Z",
+      "versionDescription": "fix: IGN & injektor dari map ECU, AFR sensor mati tidak dianggap miskin, dan dukungan sensor MAP (v3.4.5)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.5-b17/AltJukenPlus-v3.4.5-b17.ipa",
+      "size": 1564951,
       "versions": [
+        {
+          "version": "3.4.5",
+          "buildVersion": "17",
+          "date": "2027-01-01T17:00:41Z",
+          "localizedDescription": "fix: IGN & injektor dari map ECU, AFR sensor mati tidak dianggap miskin, dan dukungan sensor MAP (v3.4.5)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.4.5-b17/AltJukenPlus-v3.4.5-b17.ipa",
+          "size": 1564951,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.4.4",
           "buildVersion": "16",
