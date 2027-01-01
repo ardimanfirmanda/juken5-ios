@@ -27,17 +27,16 @@ struct AutoTuneView: View {
 
     var body: some View {
         let _ = store.autoTuneRevision
-        let suggestions = store.autoTuneSuggestions()
-        let counts = countChangedSuggestions(suggestions)
+        let data = store.autoTuneSnapshot()
 
         Group {
             if embeddedInNavigation {
-                mainContent(suggestions: suggestions, counts: counts)
+                mainContent(data)
                     .navigationTitle("AUTO TUNE AFR")
                     .navigationBarTitleDisplayMode(.inline)
             } else {
                 NavigationStack {
-                    mainContent(suggestions: suggestions, counts: counts)
+                    mainContent(data)
                         .navigationBarHidden(true)
                 }
             }
@@ -63,10 +62,7 @@ struct AutoTuneView: View {
         }
     }
 
-    private func mainContent(
-        suggestions: [AutoTuneSuggestion?],
-        counts: (measured: Int, estimated: Int)
-    ) -> some View {
+    private func mainContent(_ data: AutoTuneSnapshot) -> some View {
         ZStack(alignment: .bottom) {
             JukenTheme.bg.ignoresSafeArea()
 
@@ -74,11 +70,7 @@ struct AutoTuneView: View {
                 if lockTableFocus {
                     VStack(spacing: 8) {
                         lockedFocusTopBar
-                        tableAndInspectorCard(
-                            suggestions: suggestions,
-                            counts: counts,
-                            expandTable: true
-                        )
+                        tableAndInspectorCard(data, expandTable: true)
                     }
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
@@ -94,13 +86,9 @@ struct AutoTuneView: View {
                                     DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
                                 }
                             }
-                            controlDeckCard(counts: counts)
+                            controlDeckCard(data)
                             settingsDisclosureCard
-                            tableAndInspectorCard(
-                                suggestions: suggestions,
-                                counts: counts,
-                                expandTable: false
-                            )
+                            tableAndInspectorCard(data, expandTable: false)
                         }
                         .padding(.horizontal, 12)
                         .padding(.top, 8)
@@ -182,10 +170,10 @@ struct AutoTuneView: View {
 
     // MARK: - Deck Kontrol Auto Tune
 
-    private func controlDeckCard(counts: (measured: Int, estimated: Int)) -> some View {
-        let totalSuggest = counts.measured + counts.estimated
-        let totalSamples = store.autoTuneEngine.totalSamples
-        let usableCells = store.autoTuneEngine.usableCellsCount
+    private func controlDeckCard(_ data: AutoTuneSnapshot) -> some View {
+        let totalSuggest = data.counts.measured + data.counts.estimated
+        let totalSamples = data.totalSamples
+        let usableCells = data.usableCells
         let pendingWriteCells = store.pendingAutoTuneFuelDiffCount
         let canRecord = store.autoTuneRecording || (store.isConnected && store.autoTuneEngine.isReady)
 
@@ -578,16 +566,12 @@ struct AutoTuneView: View {
         }
     }
 
-    private func tableAndInspectorCard(
-        suggestions: [AutoTuneSuggestion?],
-        counts: (measured: Int, estimated: Int),
-        expandTable: Bool
-    ) -> some View {
+    private func tableAndInspectorCard(_ data: AutoTuneSnapshot, expandTable: Bool) -> some View {
         let cols = visibleCols
         let totalW = tpsHeaderW + CGFloat(cols) * cellW
         let totalH = rpmHeaderH + CGFloat(JukenAxes.rows) * cellH
         let mapMatches = store.autoTuneEngine.matchesMap(b2Crc: store.ecuMap.crcB2)
-        let liveCell: (Int, Int)? = (store.isConnected && store.live.rpm >= 1000)
+        let liveCell: (row: Int, col: Int)? = (store.isConnected && store.live.rpm >= 1000)
             ? (store.live.activeTpsRow, store.live.activeRpmCol)
             : nil
 
@@ -649,69 +633,18 @@ struct AutoTuneView: View {
                     .accessibilityLabel(lockTableFocus ? "Buka kunci halaman" : "Kunci halaman untuk fokus tabel")
                 }
 
-                Text(tableLegendText(mapMatches: mapMatches, counts: counts))
+                Text(tableLegendText(mapMatches: mapMatches, data: data))
                     .font(.system(size: 10.5))
                     .foregroundColor(JukenTheme.textSecondary)
 
                 ScrollView([.horizontal, .vertical]) {
-                    Canvas { ctx, _ in
-                        ctx.fill(Path(CGRect(x: 0, y: 0, width: totalW, height: totalH)), with: .color(JukenTheme.bg))
-
-                        let corner = CGRect(x: 0, y: 0, width: tpsHeaderW - 1, height: rpmHeaderH - 1)
-                        ctx.fill(Path(corner), with: .color(JukenTheme.surfaceElevated))
-                        ctx.draw(
-                            Text("TPS").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundColor(JukenTheme.amber),
-                            at: CGPoint(x: corner.midX, y: corner.midY)
-                        )
-
-                        for c in 0..<cols {
-                            let x = tpsHeaderW + CGFloat(c) * cellW
-                            let rRect = CGRect(x: x, y: 0, width: cellW - 1, height: rpmHeaderH - 1)
-                            let isLiveC = liveCell?.1 == c
-                            ctx.fill(Path(rRect), with: .color(isLiveC ? JukenTheme.amber.opacity(0.28) : JukenTheme.surfaceElevated))
-                            ctx.draw(
-                                Text("\(JukenAxes.rpm[c])")
-                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                    .foregroundColor(isLiveC ? JukenTheme.amber : JukenTheme.textSecondary),
-                                at: CGPoint(x: rRect.midX, y: rRect.midY)
-                            )
-                        }
-
-                        for r in 0..<JukenAxes.rows {
-                            let y = rpmHeaderH + CGFloat(r) * cellH
-                            let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
-                            let isLiveR = liveCell?.0 == r
-                            ctx.fill(Path(hRect), with: .color(isLiveR ? JukenTheme.amber.opacity(0.28) : JukenTheme.surfaceElevated))
-                            ctx.draw(
-                                Text("\(JukenAxes.tps[r])%")
-                                    .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
-                                    .foregroundColor(isLiveR ? JukenTheme.amber : JukenTheme.textSecondary),
-                                at: CGPoint(x: hRect.midX, y: hRect.midY)
-                            )
-
-                            for c in 0..<cols {
-                                let x = tpsHeaderW + CGFloat(c) * cellW
-                                let cRect = CGRect(x: x, y: y, width: cellW - 1, height: cellH - 1)
-                                let look = cellAppearance(row: r, col: c, suggestions: suggestions)
-                                ctx.fill(Path(cRect), with: .color(look.fill))
-                                if !look.text.isEmpty {
-                                    ctx.draw(
-                                        Text(look.text)
-                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                            .foregroundColor(.white),
-                                        at: CGPoint(x: cRect.midX, y: cRect.midY)
-                                    )
-                                }
-                                if r == selectedRow && c == selectedCol {
-                                    ctx.stroke(Path(cRect.insetBy(dx: 0.8, dy: 0.8)), with: .color(JukenTheme.cyan), lineWidth: 1.6)
-                                }
-                                if liveCell?.0 == r && liveCell?.1 == c {
-                                    ctx.stroke(Path(cRect.insetBy(dx: 1.0, dy: 1.0)), with: .color(JukenTheme.amber), lineWidth: 2.0)
-                                }
-                            }
-                        }
-                    }
+                    AutoTuneGridCanvas(
+                        data: data, mode: tableMode, cols: cols,
+                        tpsHeaderW: tpsHeaderW, rpmHeaderH: rpmHeaderH, cellW: cellW, cellH: cellH
+                    )
+                    .equatable()
                     .frame(width: totalW, height: totalH)
+                    .overlay(alignment: .topLeading) { gridMarkers(cols: cols, liveCell: liveCell) }
                     .contentShape(Rectangle())
                     .onTapGesture(coordinateSpace: .local) { pt in
                         guard pt.x >= tpsHeaderW, pt.y >= rpmHeaderH else { return }
@@ -728,7 +661,7 @@ struct AutoTuneView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(JukenTheme.border, lineWidth: 1))
 
-                selectedCellInspector(suggestions: suggestions)
+                selectedCellInspector(suggestions: data.suggestions)
             }
         }
     }
@@ -779,30 +712,145 @@ struct AutoTuneView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    private func tableLegendText(mapMatches: Bool, counts: (measured: Int, estimated: Int)) -> String {
+    private func tableLegendText(mapMatches: Bool, data: AutoTuneSnapshot) -> String {
         switch tableMode {
         case .afr:
             return "Hijau = sesuai target, merah = terlalu kering, biru = terlalu basah, abu-abu = sampel kurang / belum stabil."
         case .suggestion:
-            if store.autoTuneEngine.totalSamples > 0 && !mapMatches {
+            if data.totalSamples > 0 && !mapMatches {
                 return "Map ECU saat ini bukan map waktu rekaman. Jalankan GET MAP lagi."
             }
-            return "\(counts.measured) sel dari pengukuran, \(counts.estimated) sel perkiraan (tanda ~, warna redup)."
+            return "\(data.counts.measured) sel dari pengukuran, \(data.counts.estimated) sel perkiraan (tanda ~, warna redup)."
         case .samples:
             return "Hijau = memenuhi sampel minimal & stabil, abu-abu = masih kurang atau simpangan AFR > 0.8."
         }
     }
 
-    private func cellAppearance(row: Int, col: Int, suggestions: [AutoTuneSuggestion?]) -> (fill: Color, text: String) {
+    /// Penanda yang sering berpindah. Dipisah dari tabel supaya ratusan selnya tidak ikut digambar ulang.
+    private func gridMarkers(cols: Int, liveCell: (row: Int, col: Int)?) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            if selectedCol < cols {
+                cellMarker(JukenTheme.cyan, lineWidth: 1.6, inset: 0.8, row: selectedRow, col: selectedCol)
+            }
+            if let live = liveCell {
+                liveHeader("\(JukenAxes.tps[live.row])%", size: 9.5, weight: .heavy, width: tpsHeaderW - 1, height: cellH - 1)
+                    .offset(x: 0, y: rpmHeaderH + CGFloat(live.row) * cellH)
+                if live.col < cols {
+                    liveHeader("\(JukenAxes.rpm[live.col])", size: 8.5, weight: .bold, width: cellW - 1, height: rpmHeaderH - 1)
+                        .offset(x: tpsHeaderW + CGFloat(live.col) * cellW, y: 0)
+                    cellMarker(JukenTheme.amber, lineWidth: 2.0, inset: 1.0, row: live.row, col: live.col)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func cellMarker(_ color: Color, lineWidth: CGFloat, inset: CGFloat, row: Int, col: Int) -> some View {
+        Rectangle()
+            .inset(by: inset)
+            .stroke(color, lineWidth: lineWidth)
+            .frame(width: cellW - 1, height: cellH - 1)
+            .offset(x: tpsHeaderW + CGFloat(col) * cellW, y: rpmHeaderH + CGFloat(row) * cellH)
+    }
+
+    private func liveHeader(_ text: String, size: CGFloat, weight: Font.Weight, width: CGFloat, height: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: size, weight: weight, design: .monospaced))
+            .foregroundColor(JukenTheme.amber)
+            .frame(width: width, height: height)
+            .background(JukenTheme.amber.opacity(0.28))
+            .background(JukenTheme.surfaceElevated)
+    }
+
+    private func signedPct(_ v: Int) -> String {
+        "\(signedNum(v))%"
+    }
+}
+
+private func signedNum(_ v: Int) -> String {
+    v >= 0 ? "+\(v)" : "\(v)"
+}
+
+/// Isi tabel tanpa penanda. Equatable: digambar ulang hanya bila datanya dihitung ulang atau modenya diganti.
+private struct AutoTuneGridCanvas: View, Equatable {
+    let data: AutoTuneSnapshot
+    let mode: AutoTuneTableMode
+    let cols: Int
+    let tpsHeaderW: CGFloat
+    let rpmHeaderH: CGFloat
+    let cellW: CGFloat
+    let cellH: CGFloat
+
+    nonisolated static func == (a: AutoTuneGridCanvas, b: AutoTuneGridCanvas) -> Bool {
+        a.data.id == b.data.id && a.mode == b.mode && a.cols == b.cols
+    }
+
+    var body: some View {
+        let totalW = tpsHeaderW + CGFloat(cols) * cellW
+        let totalH = rpmHeaderH + CGFloat(JukenAxes.rows) * cellH
+        Canvas { ctx, _ in
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: totalW, height: totalH)), with: .color(JukenTheme.bg))
+
+            let corner = CGRect(x: 0, y: 0, width: tpsHeaderW - 1, height: rpmHeaderH - 1)
+            ctx.fill(Path(corner), with: .color(JukenTheme.surfaceElevated))
+            ctx.draw(
+                Text("TPS").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundColor(JukenTheme.amber),
+                at: CGPoint(x: corner.midX, y: corner.midY)
+            )
+
+            for c in 0..<cols {
+                let x = tpsHeaderW + CGFloat(c) * cellW
+                let rRect = CGRect(x: x, y: 0, width: cellW - 1, height: rpmHeaderH - 1)
+                ctx.fill(Path(rRect), with: .color(JukenTheme.surfaceElevated))
+                ctx.draw(
+                    Text("\(JukenAxes.rpm[c])")
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(JukenTheme.textSecondary),
+                    at: CGPoint(x: rRect.midX, y: rRect.midY)
+                )
+            }
+
+            for r in 0..<JukenAxes.rows {
+                let y = rpmHeaderH + CGFloat(r) * cellH
+                let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
+                ctx.fill(Path(hRect), with: .color(JukenTheme.surfaceElevated))
+                ctx.draw(
+                    Text("\(JukenAxes.tps[r])%")
+                        .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.textSecondary),
+                    at: CGPoint(x: hRect.midX, y: hRect.midY)
+                )
+
+                for c in 0..<cols {
+                    let x = tpsHeaderW + CGFloat(c) * cellW
+                    let cRect = CGRect(x: x, y: y, width: cellW - 1, height: cellH - 1)
+                    let look = cellAppearance(row: r, col: c)
+                    ctx.fill(Path(cRect), with: .color(look.fill))
+                    if !look.text.isEmpty {
+                        ctx.draw(
+                            Text(look.text)
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(.white),
+                            at: CGPoint(x: cRect.midX, y: cRect.midY)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func cellAppearance(row: Int, col: Int) -> (fill: Color, text: String) {
         let emptyBg = Color(red: 0.078, green: 0.114, blue: 0.188)
         let slateBg = Color(red: 0.20, green: 0.255, blue: 0.333)
-        let stat = store.autoTuneEngine.cell(row: row, col: col)
-        let usable = stat.isUsable(minSamples: store.autoTuneSettings.minSamples)
+        let settings = data.engine.settings
+        let stat = data.engine.cell(row: row, col: col)
+        let usable = stat.isUsable(minSamples: settings.minSamples)
 
-        switch tableMode {
+        switch mode {
         case .afr:
             guard stat.count > 0 else { return (emptyBg, "") }
-            let target = store.autoTuneSettings.targetAfr(in: store.ecuMap, row: row, col: col)
+            let target = settings.targetAfr(stored: data.afrTarget[row * JukenAxes.cols + col], row: row)
             let errPct = target > 0.1 ? (stat.mean / target - 1.0) * 100.0 : 0.0
             let fill = usable ? autoTuneErrorColor(errPct) : slateBg
             return (fill, JukenFormat.fixed1(stat.mean))
@@ -814,7 +862,7 @@ struct AutoTuneView: View {
 
         case .suggestion:
             let idx = row * JukenAxes.cols + col
-            guard idx < suggestions.count, let s = suggestions[idx] else {
+            guard idx < data.suggestions.count, let s = data.suggestions[idx] else {
                 return (emptyBg, "")
             }
             let base = autoTuneErrorColor(Double(s.newPct - s.oldPct))
@@ -843,24 +891,6 @@ struct AutoTuneView: View {
                 blue: gB + (0.922 - gB) * t
             )
         }
-    }
-
-    private func countChangedSuggestions(_ list: [AutoTuneSuggestion?]) -> (measured: Int, estimated: Int) {
-        var m = 0
-        var e = 0
-        for item in list {
-            guard let s = item, s.newPct != s.oldPct else { continue }
-            if s.estimated { e += 1 } else { m += 1 }
-        }
-        return (m, e)
-    }
-
-    private func signedNum(_ v: Int) -> String {
-        v >= 0 ? "+\(v)" : "\(v)"
-    }
-
-    private func signedPct(_ v: Int) -> String {
-        "\(signedNum(v))%"
     }
 }
 

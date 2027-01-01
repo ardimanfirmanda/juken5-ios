@@ -206,6 +206,10 @@ final class JukenStore: ObservableObject {
     private(set) var trailMaxTempHits: Int = 0
     private(set) var trailRpmColHits: [Int] = [Int](repeating: 0, count: JukenAxes.cols)
     private(set) var trailMaxRpmColHits: Int = 0
+    /// Salinan jejak untuk tabel besar, diperbarui paling sering sekali per detik supaya tabel tidak digambar ulang tiap paket.
+    private(set) var trailSnapshot = MapTrailSnapshot()
+    private var trailSnapshotDirty = false
+    private var trailSnapshotTime: TimeInterval = 0
 
     // Perekam Data Logger (iPhone & MicroSD ESP32)
     @Published var isRecording: Bool = false
@@ -291,7 +295,7 @@ final class JukenStore: ObservableObject {
         ensureDefaultMapPresets()
         repairSeededSafePreset()
         reloadSavedMapFiles()
-        reloadSavedLogs()
+        loadSavedLogs()
         loadGoldenBackupAndShortcutState()
         refreshSummaryStrings()
 
@@ -1129,6 +1133,7 @@ final class JukenStore: ObservableObject {
         }
 
         let trailUpdated = recordLiveTrailSample(using: next)
+        refreshTrailSnapshotIfDue()
         let autoTuneUpdated = autoTuneEngine.onTelemetry(
             next,
             timestampSec: ProcessInfo.processInfo.systemUptime - autoTuneStartMonotonic
@@ -1165,6 +1170,7 @@ final class JukenStore: ObservableObject {
             trailMaxCellHits = next
         }
         trailTotalSamples += 1
+        trailSnapshotDirty = true
         trailRowVisited[r] = true
         trailColVisited[c] = true
 
@@ -1192,6 +1198,17 @@ final class JukenStore: ObservableObject {
         return true
     }
 
+    private func refreshTrailSnapshotIfDue() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard trailSnapshotDirty, now - trailSnapshotTime >= 1.0 else { return }
+        trailSnapshotTime = now
+        trailSnapshotDirty = false
+        trailSnapshot = MapTrailSnapshot(
+            id: trailSnapshot.id &+ 1, hits: trailCellHits, maxHits: trailMaxCellHits,
+            rowVisited: trailRowVisited, colVisited: trailColVisited
+        )
+    }
+
     func resetTrailHistory() {
         for i in 0..<trailCellHits.count {
             trailCellHits[i] = 0
@@ -1209,6 +1226,8 @@ final class JukenStore: ObservableObject {
         trailTotalSamples = 0
         trailMaxTempHits = 0
         trailMaxRpmColHits = 0
+        trailSnapshotDirty = false
+        trailSnapshot = MapTrailSnapshot(id: trailSnapshot.id &+ 1)
         trailRevision &+= 1
         showToast("Jejak histori pergerakan direset")
     }
@@ -1348,9 +1367,10 @@ final class JukenStore: ObservableObject {
                 pendingEspDownload = (id, title, started, lim, modelName, [], parsedMarkers)
             }
         case "DATA":
-            if let semi2 = arg.firstIndex(of: ";"), var cur = pendingEspDownload {
+            if let semi2 = arg.firstIndex(of: ";"), let pendingId = pendingEspDownload?.id {
                 let id = String(arg[..<semi2])
-                guard cur.id == id else { return }
+                guard pendingId == id else { return }
+                var rows: [LogSample] = []
                 let rowsStr = String(arg[arg.index(after: semi2)...])
                 for r in rowsStr.split(separator: "|") {
                     let cols = r.split(separator: ",").map(String.init)
@@ -1360,14 +1380,15 @@ final class JukenStore: ObservableObject {
                        let eot = Double(cols[6]), let iat = Double(cols[7]), let vb = Double(cols[8]) {
                         // Kolom ke-10 (MAP) baru ada di log firmware v5 sejak 1 Jan 2027
                         let mapKpa: Double? = cols.count > 9 ? Double(cols[9]) : nil
-                        cur.samples.append(LogSample(
+                        rows.append(LogSample(
                             tMs: ms, rpm: rpm, tps: tps, afr: afr,
                             ipumpRaw: ipump, iinjRaw: iinj,
                             eot: eot, iat: iat, vBat: vb, mapKpa: mapKpa
                         ))
                     }
                 }
-                pendingEspDownload = cur
+                // Ditambahkan di tempat; menyalin semua sampel tiap potongan membuat unduhan log panjang melambat
+                pendingEspDownload?.samples.append(contentsOf: rows)
             }
         case "END":
             let id = arg.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1385,8 +1406,9 @@ final class JukenStore: ObservableObject {
                     samples: cur.samples,
                     markers: cur.markers
                 )
-                saveLogSession(session)
-                showToast("Log MicroSD \"\(session.title)\" tersimpan di iPhone")
+                showToast(saveLogSession(session)
+                    ? "Log MicroSD \"\(session.title)\" tersimpan di iPhone"
+                    : Self.logSaveFailedText)
                 recomputeActiveChannel(triggerHandshakeIfNeeded: false)
             }
         case "ERR":
@@ -1594,8 +1616,9 @@ final class JukenStore: ObservableObject {
             samples: recSamplesBuf,
             markers: recMarkersBuf
         )
-        saveLogSession(session)
-        showToast("Rekaman \"\(session.title)\" disimpan (\(session.samples.count) sampel)")
+        showToast(saveLogSession(session)
+            ? "Rekaman \"\(session.title)\" disimpan (\(session.samples.count) sampel)"
+            : Self.logSaveFailedText)
     }
 
     private func captureLogSampleIfActive() {
@@ -2411,33 +2434,47 @@ final class JukenStore: ObservableObject {
         return url
     }
 
-    func reloadSavedLogs() {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: logsDir, includingPropertiesForKeys: nil)) ?? []
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .iso8601
-        var loaded: [DataLogSession] = []
-        for u in urls where u.pathExtension == "j5log" {
-            if let d = try? Data(contentsOf: u), let s = try? dec.decode(DataLogSession.self, from: d) {
-                loaded.append(s)
-            }
+    private static let logSaveFailedText = "Gagal menyimpan log. Cek memori iPhone, lalu ekspor CSV sebelum menutup aplikasi"
+
+    /// Dibaca di latar belakang supaya aplikasi tidak menunggu semua isi log saat dibuka.
+    private func loadSavedLogs() {
+        let dir = logsDir
+        Task { @MainActor [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) { () -> [DataLogSession] in
+                let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                let dec = JSONDecoder()
+                dec.dateDecodingStrategy = .iso8601
+                return urls.filter { $0.pathExtension == "j5log" }.compactMap { (url: URL) -> DataLogSession? in
+                    guard let d = try? Data(contentsOf: url) else { return nil }
+                    return try? dec.decode(DataLogSession.self, from: d)
+                }
+            }.value
+            guard let self else { return }
+            // Sesi yang disimpan selagi file dibaca sudah ada di daftar
+            let known = Set(self.savedLogs.map { $0.id })
+            self.savedLogs = (self.savedLogs + loaded.filter { !known.contains($0.id) })
+                .sorted { $0.startedAt > $1.startedAt }
         }
-        savedLogs = loaded.sorted { $0.startedAt > $1.startedAt }
     }
 
-    func saveLogSession(_ session: DataLogSession) {
+    /// false = file gagal ditulis; sesinya tetap ada di daftar sampai aplikasi ditutup supaya masih bisa diekspor.
+    private func saveLogSession(_ session: DataLogSession) -> Bool {
         let url = logsDir.appendingPathComponent("\(session.id).j5log")
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        if let d = try? enc.encode(session) {
-            try? d.write(to: url, options: .atomic)
-            reloadSavedLogs()
-        }
+        var written = false
+        do {
+            try enc.encode(session).write(to: url, options: .atomic)
+            written = true
+        } catch {}
+        savedLogs = (savedLogs.filter { $0.id != session.id } + [session]).sorted { $0.startedAt > $1.startedAt }
+        return written
     }
 
     func deleteLogSession(_ session: DataLogSession) {
         let url = logsDir.appendingPathComponent("\(session.id).j5log")
         try? FileManager.default.removeItem(at: url)
-        reloadSavedLogs()
+        savedLogs.removeAll { $0.id == session.id }
     }
 
     func exportLogCSVFile(_ session: DataLogSession) -> URL? {
@@ -2546,9 +2583,26 @@ final class JukenStore: ObservableObject {
         showToast("Data sampel Auto Tune dihapus")
     }
 
-    func autoTuneSuggestions() -> [AutoTuneSuggestion?] {
-        guard autoTuneEngine.matchesMap(b2Crc: ecuMap.crcB2) else { return [] }
-        return autoTuneEngine.suggestions(for: ecuMap)
+    private var autoTuneSnapshotCache: AutoTuneSnapshot? = nil
+    private var autoTuneSnapshotTime: TimeInterval = 0
+
+    /// Data tabel Auto Tune. Dihitung ulang hanya bila ada perubahan, dan paling sering sekali per detik saat merekam.
+    func autoTuneSnapshot() -> AutoTuneSnapshot {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = autoTuneSnapshotCache, cached.b1Crc == ecuMap.crcB1, cached.b2Crc == ecuMap.crcB2 {
+            if cached.revision == autoTuneRevision { return cached }
+            if autoTuneRecording && cached.recording && now - autoTuneSnapshotTime < 1.0 { return cached }
+        }
+        let list = autoTuneEngine.matchesMap(b2Crc: ecuMap.crcB2) ? autoTuneEngine.suggestions(for: ecuMap) : []
+        let fresh = AutoTuneSnapshot(
+            id: (autoTuneSnapshotCache?.id ?? 0) &+ 1,
+            revision: autoTuneRevision, recording: autoTuneRecording,
+            b1Crc: ecuMap.crcB1, b2Crc: ecuMap.crcB2,
+            engine: autoTuneEngine, afrTarget: ecuMap.afrTarget, suggestions: list
+        )
+        autoTuneSnapshotCache = fresh
+        autoTuneSnapshotTime = now
+        return fresh
     }
 
     func autoTuneExportCSV() -> String {
@@ -2562,11 +2616,9 @@ final class JukenStore: ObservableObject {
 
     var pendingAutoTuneFuelDiffCount: Int {
         guard fileMapDerivesFromEcu, ecuMap.rawB2?.count == JukenBinaryCodec.b2FrameSize else { return 0 }
-        var diff = 0
-        for i in 0..<JukenAxes.cellCount where fileMap.fuelCorrection[i] != ecuMap.fuelCorrection[i] {
-            diff += 1
-        }
-        return diff
+        let mine = fileMap.fuelCorrection
+        let ecu = ecuMap.fuelCorrection
+        return mine == ecu ? 0 : zip(mine, ecu).reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) }
     }
 
     /// Menerapkan saran Auto Tune hanya ke tabel Fuel Correction di FILE DATA (tidak mengirim otomatis ke ECU).

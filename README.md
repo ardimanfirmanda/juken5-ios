@@ -1,4 +1,4 @@
-# Alt Juken+ untuk iPhone (SwiftUI Native v3.5.2)
+# Alt Juken+ untuk iPhone (SwiftUI Native v3.5.3)
 
 Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca dan mengelola data ECU BRT Juken 5 / 5+ secara real-time melalui modul ESP32-S3 (`esp32s3_juken5_gc9a01_sd_v4` / `v5`).
 

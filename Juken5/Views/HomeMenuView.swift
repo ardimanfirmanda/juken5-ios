@@ -251,7 +251,7 @@ struct HomeMenuView: View {
                 menuTile(
                     title: "AUTO TUNE AFR",
                     sub: "Rekam AFR · Saran Fuel · Kirim B2",
-                    badge: store.autoTuneRecording ? "MEREKAM" : "\(store.autoTuneEngine.usableCellsCount) Sel",
+                    badge: store.autoTuneRecording ? "MEREKAM" : "\(store.autoTuneSnapshot().usableCells) Sel",
                     icon: "wand.and.stars",
                     accent: store.autoTuneRecording ? JukenTheme.red : JukenTheme.green,
                     route: .autoTune

@@ -151,6 +151,15 @@ enum JukenAxes {
     }
 }
 
+/// Salinan jejak sel yang dilewati mesin. `id` berubah setiap kali isinya diperbarui.
+struct MapTrailSnapshot {
+    var id = 0
+    var hits = [Int](repeating: 0, count: JukenAxes.cellCount)
+    var maxHits = 0
+    var rowVisited = [Bool](repeating: false, count: JukenAxes.rows)
+    var colVisited = [Bool](repeating: false, count: JukenAxes.cols)
+}
+
 enum MapSource: String, CaseIterable, Identifiable {
     case ecuData = "ECU DATA"
     case fileData = "FILE DATA"

@@ -156,7 +156,7 @@ struct DataLoggerAndAfrView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedSession) { session in
             LogSessionDetailSheet(session: session)
-                .environmentObject(store)
+                .equatable()
         }
     }
 
@@ -422,11 +422,15 @@ struct DataLoggerAndAfrView: View {
 
 // MARK: - Detail Grafik Log & AFR History Heatmap (21 x 41)
 
-struct LogSessionDetailSheet: View {
-    @EnvironmentObject private var store: JukenStore
+/// Tidak memakai store: data live tidak boleh membuat grafik dan heatmap rekaman dihitung ulang terus.
+struct LogSessionDetailSheet: View, Equatable {
     @Environment(\.dismiss) private var dismiss
     let session: DataLogSession
     @State private var tab = 0
+
+    nonisolated static func == (a: LogSessionDetailSheet, b: LogSessionDetailSheet) -> Bool {
+        a.session.id == b.session.id
+    }
 
     var body: some View {
         NavigationStack {

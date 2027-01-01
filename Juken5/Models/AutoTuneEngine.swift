@@ -14,8 +14,10 @@ struct AutoTuneSettings: Codable, Equatable {
     var fillEmpty: Bool = true
 
     func targetAfr(in map: JukenMapData, row: Int, col: Int) -> Double {
-        let idx = map.index(row: row, col: col)
-        let stored = map.afrTarget[idx]
+        targetAfr(stored: map.afrTarget[map.index(row: row, col: col)], row: row)
+    }
+
+    func targetAfr(stored: Double, row: Int) -> Double {
         if stored > 0.1 {
             return stored
         }
@@ -346,5 +348,43 @@ struct AutoTuneEngine {
 
         guard n >= fillMinNeighbors, weights > 0.0 else { return nil }
         return (sum / weights) * (1.0 - nearest / (fillRadius + 1.0))
+    }
+}
+
+/// Salinan data Auto Tune untuk ditampilkan. `id` berubah setiap kali isinya dihitung ulang.
+struct AutoTuneSnapshot {
+    let id: Int
+    let revision: Int
+    let recording: Bool
+    let b1Crc: UInt32
+    let b2Crc: UInt32
+    let engine: AutoTuneEngine
+    let afrTarget: [Double]
+    let suggestions: [AutoTuneSuggestion?]
+    let totalSamples: Int
+    let usableCells: Int
+    /// Saran yang mengubah nilai, dipisah antara hasil ukur dan perkiraan.
+    let counts: (measured: Int, estimated: Int)
+
+    init(
+        id: Int, revision: Int, recording: Bool, b1Crc: UInt32, b2Crc: UInt32,
+        engine: AutoTuneEngine, afrTarget: [Double], suggestions: [AutoTuneSuggestion?]
+    ) {
+        self.id = id
+        self.revision = revision
+        self.recording = recording
+        self.b1Crc = b1Crc
+        self.b2Crc = b2Crc
+        self.engine = engine
+        self.afrTarget = afrTarget
+        self.suggestions = suggestions
+        totalSamples = engine.totalSamples
+        usableCells = engine.usableCellsCount
+        var m = 0
+        var e = 0
+        for case let s? in suggestions where s.newPct != s.oldPct {
+            if s.estimated { e += 1 } else { m += 1 }
+        }
+        counts = (m, e)
     }
 }

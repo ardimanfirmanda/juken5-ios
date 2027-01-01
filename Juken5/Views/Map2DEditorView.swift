@@ -300,149 +300,20 @@ struct Map2DEditorView: View {
         let cols = visibleCols
         let totalW = tpsHeaderW + CGFloat(cols) * cellW
         let totalH = rpmHeaderH + CGFloat(JukenAxes.rows) * cellH
-        let map = store.currentMap
-        let ecuRef = store.ecuMap
-        let showDelta = store.compareWithEcu && store.activeSource == .fileData
-        let showTrail = store.showMapTrail
-        let hasAnyTrail = showTrail && store.trailVisitedCellsCount > 0
-        let trailHits = store.trailCellHits
-        let trailMax = store.trailMaxCellHits
-        let rowVisited = store.trailRowVisited
-        let colVisited = store.trailColVisited
-        let engineRunning = store.isConnected && store.live.rpm >= 300
-        let showLiveCursor = engineRunning || liveFollow
-        let liveR = store.live.activeTpsRow
-        let liveC = store.live.activeRpmCol
-        let selRows = normRowRange
-        let selCols = normColRange
+        let showTrail = store.showMapTrail && store.trailVisitedCellsCount > 0
 
         return ScrollView([.horizontal, .vertical]) {
-            Canvas { ctx, _ in
-                // Latar dasar tunggal seluruh grid untuk menghemat ratusan operasi fill
-                ctx.fill(Path(CGRect(x: 0, y: 0, width: totalW, height: totalH)), with: .color(JukenTheme.bg))
-                ctx.fill(
-                    Path(CGRect(x: tpsHeaderW, y: rpmHeaderH, width: totalW - tpsHeaderW, height: totalH - rpmHeaderH)),
-                    with: .color(JukenTheme.surface)
-                )
-
-                // 1. Pojok kiri atas "TPS"
-                let cornerRect = CGRect(x: 0, y: 0, width: tpsHeaderW - 1, height: rpmHeaderH - 1)
-                ctx.fill(Path(cornerRect), with: .color(JukenTheme.surfaceElevated))
-                ctx.draw(
-                    Text("TPS").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundColor(JukenTheme.amber),
-                    at: CGPoint(x: cornerRect.midX, y: cornerRect.midY)
-                )
-
-                // 2. Header Kolom RPM
-                for c in 0..<cols {
-                    let x = tpsHeaderW + CGFloat(c) * cellW
-                    let rRect = CGRect(x: x, y: 0, width: cellW - 1, height: rpmHeaderH - 1)
-                    let isLiveCol = showLiveCursor && engineRunning && c == liveC
-                    let isVisitedCol = hasAnyTrail && colVisited[c]
-                    ctx.fill(Path(rRect), with: .color(isLiveCol ? JukenTheme.green.opacity(0.30) : JukenTheme.surfaceElevated))
-                    if isVisitedCol && !isLiveCol {
-                        let bar = CGRect(x: x, y: rpmHeaderH - 3.5, width: cellW - 1, height: 2.5)
-                        ctx.fill(Path(bar), with: .color(JukenTheme.red.opacity(0.85)))
-                    }
-                    ctx.draw(
-                        Text("\(JukenAxes.rpm[c])")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundColor(isLiveCol ? JukenTheme.green : (isVisitedCol ? .white : JukenTheme.textSecondary)),
-                        at: CGPoint(x: rRect.midX, y: rRect.midY)
-                    )
-                }
-
-                // 3. Header Baris TPS & Sel Nilai (1 ctx.draw per sel tanpa double-draw)
-                for r in 0..<JukenAxes.rows {
-                    let y = rpmHeaderH + CGFloat(r) * cellH
-                    let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
-                    let isLiveRow = showLiveCursor && engineRunning && r == liveR
-                    let isVisitedRow = hasAnyTrail && rowVisited[r]
-                    ctx.fill(Path(hRect), with: .color(isLiveRow ? JukenTheme.green.opacity(0.30) : JukenTheme.surfaceElevated))
-                    if isVisitedRow && !isLiveRow {
-                        let bar = CGRect(x: tpsHeaderW - 3.5, y: y, width: 2.5, height: cellH - 1)
-                        ctx.fill(Path(bar), with: .color(JukenTheme.red.opacity(0.85)))
-                    }
-                    ctx.draw(
-                        Text("\(JukenAxes.tps[r])%")
-                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                            .foregroundColor(isLiveRow ? JukenTheme.green : (isVisitedRow ? .white : JukenTheme.amber)),
-                        at: CGPoint(x: hRect.midX, y: hRect.midY)
-                    )
-
-                    let rowBase = r * JukenAxes.cols
-                    for c in 0..<cols {
-                        let x = tpsHeaderW + CGFloat(c) * cellW
-                        let cRect = CGRect(x: x, y: y, width: cellW - 1, height: cellH - 1)
-                        let val = map.cellValue(kind: selectedKind, row: r, col: c)
-                        let hits = showTrail ? trailHits[rowBase + c] : 0
-                        let intensity = hits > 0 ? JukenTheme.trailIntensity(hits: hits, maxHits: trailMax) : 0.0
-
-                        if showDelta {
-                            let refVal = ecuRef.cellValue(kind: selectedKind, row: r, col: c)
-                            let diff = val - refVal
-                            if abs(diff) >= 0.005 {
-                                let bg: Color = diff > 0 ? JukenTheme.green.opacity(0.35) : JukenTheme.red.opacity(0.35)
-                                ctx.fill(Path(cRect), with: .color(bg))
-                            }
-                            if hits > 0 {
-                                ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity).opacity(0.30)))
-                                ctx.stroke(Path(cRect.insetBy(dx: 0.8, dy: 0.8)), with: .color(JukenTheme.trailBorderColor(intensity: intensity)), lineWidth: 1.5)
-                            }
-                            let txt = abs(diff) < 0.005 ? "0" : (diff > 0 ? "+\(selectedKind.format(diff))" : selectedKind.format(diff))
-                            ctx.draw(
-                                Text(txt)
-                                    .font(.system(size: hits > 0 ? 10.5 : 10, weight: hits > 0 ? .heavy : .bold, design: .monospaced))
-                                    .foregroundColor((abs(diff) < 0.005 && hits == 0) ? JukenTheme.textMuted : .white),
-                                at: CGPoint(x: cRect.midX, y: cRect.midY)
-                            )
-                        } else if hits > 0 {
-                            ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity)))
-                            ctx.stroke(
-                                Path(cRect.insetBy(dx: 0.5, dy: 0.5)),
-                                with: .color(JukenTheme.trailBorderColor(intensity: intensity)),
-                                lineWidth: 0.9
-                            )
-                            ctx.draw(
-                                Text(selectedKind.format(val))
-                                    .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
-                                    .foregroundColor(.white),
-                                at: CGPoint(x: cRect.midX, y: cRect.midY)
-                            )
-                        } else {
-                            let hmCol = JukenTheme.heatmapColor(kind: selectedKind, value: val)
-                            ctx.fill(Path(cRect), with: .color(hasAnyTrail ? hmCol.opacity(0.32) : hmCol))
-                            ctx.draw(
-                                Text(selectedKind.format(val))
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(JukenTheme.textPrimary),
-                                at: CGPoint(x: cRect.midX, y: cRect.midY)
-                            )
-                        }
-                    }
-                }
-
-                // 4. Bingkai Blok Pilihan Pengguna
-                let clampedEndCol = min(cols - 1, selCols.upperBound)
-                if selCols.lowerBound <= clampedEndCol {
-                    let sx = tpsHeaderW + CGFloat(selCols.lowerBound) * cellW
-                    let sy = rpmHeaderH + CGFloat(selRows.lowerBound) * cellH
-                    let sw = CGFloat(clampedEndCol - selCols.lowerBound + 1) * cellW - 1
-                    let sh = CGFloat(selRows.count) * cellH - 1
-                    let selRect = CGRect(x: sx, y: sy, width: sw, height: sh)
-                    ctx.stroke(Path(selRect), with: .color(JukenTheme.amber), lineWidth: 2.2)
-                }
-
-                // 5. Crosshair Sel Aktif Mesin (Live)
-                if showLiveCursor && engineRunning && liveC < cols {
-                    let lx = tpsHeaderW + CGFloat(liveC) * cellW
-                    let ly = rpmHeaderH + CGFloat(liveR) * cellH
-                    let lRect = CGRect(x: lx - 1, y: ly - 1, width: cellW + 1, height: cellH + 1)
-                    ctx.stroke(Path(lRect), with: .color(Color.white), lineWidth: 2.5)
-                    ctx.stroke(Path(lRect.insetBy(dx: -2, dy: -2)), with: .color(JukenTheme.green), lineWidth: 1.8)
-                }
-            }
+            MapGridCanvas(
+                kind: selectedKind,
+                cols: cols,
+                map: store.currentMap,
+                ecuRef: store.compareWithEcu && store.activeSource == .fileData ? store.ecuMap : nil,
+                trail: showTrail ? store.trailSnapshot : nil,
+                tpsHeaderW: tpsHeaderW, rpmHeaderH: rpmHeaderH, cellW: cellW, cellH: cellH
+            )
+            .equatable()
             .frame(width: totalW, height: totalH)
+            .overlay(alignment: .topLeading) { gridMarkers(cols: cols) }
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .local) { pt in
                 guard pt.x >= tpsHeaderW, pt.y >= rpmHeaderH else { return }
@@ -466,6 +337,57 @@ struct Map2DEditorView: View {
         .background(JukenTheme.surface)
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(JukenTheme.border, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Penanda yang sering berpindah. Dipisah dari tabel supaya ratusan selnya tidak ikut digambar ulang.
+    private func gridMarkers(cols: Int) -> some View {
+        let engineRunning = store.isConnected && store.live.rpm >= 300
+        let liveR = store.live.activeTpsRow
+        let liveC = store.live.activeRpmCol
+        let selRows = normRowRange
+        let selCols = normColRange
+        let selEndCol = min(cols - 1, selCols.upperBound)
+
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            if selCols.lowerBound <= selEndCol {
+                Rectangle()
+                    .stroke(JukenTheme.amber, lineWidth: 2.2)
+                    .frame(
+                        width: CGFloat(selEndCol - selCols.lowerBound + 1) * cellW - 1,
+                        height: CGFloat(selRows.count) * cellH - 1
+                    )
+                    .offset(
+                        x: tpsHeaderW + CGFloat(selCols.lowerBound) * cellW,
+                        y: rpmHeaderH + CGFloat(selRows.lowerBound) * cellH
+                    )
+            }
+            if engineRunning {
+                liveHeader("\(JukenAxes.tps[liveR])%", size: 10, weight: .heavy, width: tpsHeaderW - 1, height: cellH - 1)
+                    .offset(x: 0, y: rpmHeaderH + CGFloat(liveR) * cellH)
+                if liveC < cols {
+                    let x = tpsHeaderW + CGFloat(liveC) * cellW
+                    liveHeader("\(JukenAxes.rpm[liveC])", size: 9, weight: .bold, width: cellW - 1, height: rpmHeaderH - 1)
+                        .offset(x: x, y: 0)
+                    ZStack {
+                        Rectangle().stroke(Color.white, lineWidth: 2.5)
+                        Rectangle().inset(by: -2).stroke(JukenTheme.green, lineWidth: 1.8)
+                    }
+                    .frame(width: cellW + 1, height: cellH + 1)
+                    .offset(x: x - 1, y: rpmHeaderH + CGFloat(liveR) * cellH - 1)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func liveHeader(_ text: String, size: CGFloat, weight: Font.Weight, width: CGFloat, height: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: size, weight: weight, design: .monospaced))
+            .foregroundColor(JukenTheme.green)
+            .frame(width: width, height: height)
+            .background(JukenTheme.green.opacity(0.30))
+            .background(JukenTheme.surfaceElevated)
     }
 
     // MARK: - Panel Inspeksi & Edit Sel Bawah
@@ -618,5 +540,132 @@ struct Map2DEditorView: View {
 
     private func cleanNum(_ v: Double) -> String {
         v.truncatingRemainder(dividingBy: 1.0) == 0 ? "\(Int(v.rounded()))" : String(format: "%g", v)
+    }
+}
+
+/// Isi tabel tanpa penanda. Equatable: digambar ulang hanya bila nilai map atau jejaknya berubah.
+private struct MapGridCanvas: View, Equatable {
+    let kind: Map2DKind
+    let cols: Int
+    let map: JukenMapData
+    /// Terisi = tampilkan selisih terhadap map ECU.
+    let ecuRef: JukenMapData?
+    let trail: MapTrailSnapshot?
+    let tpsHeaderW: CGFloat
+    let rpmHeaderH: CGFloat
+    let cellW: CGFloat
+    let cellH: CGFloat
+
+    nonisolated static func == (a: MapGridCanvas, b: MapGridCanvas) -> Bool {
+        a.kind == b.kind && a.cols == b.cols && a.trail?.id == b.trail?.id
+            && a.map == b.map && a.ecuRef == b.ecuRef
+    }
+
+    var body: some View {
+        let totalW = tpsHeaderW + CGFloat(cols) * cellW
+        let totalH = rpmHeaderH + CGFloat(JukenAxes.rows) * cellH
+        Canvas { ctx, _ in
+            // Latar dasar tunggal seluruh grid untuk menghemat ratusan operasi fill
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: totalW, height: totalH)), with: .color(JukenTheme.bg))
+            ctx.fill(
+                Path(CGRect(x: tpsHeaderW, y: rpmHeaderH, width: totalW - tpsHeaderW, height: totalH - rpmHeaderH)),
+                with: .color(JukenTheme.surface)
+            )
+
+            // 1. Pojok kiri atas "TPS"
+            let cornerRect = CGRect(x: 0, y: 0, width: tpsHeaderW - 1, height: rpmHeaderH - 1)
+            ctx.fill(Path(cornerRect), with: .color(JukenTheme.surfaceElevated))
+            ctx.draw(
+                Text("TPS").font(.system(size: 9, weight: .heavy, design: .monospaced)).foregroundColor(JukenTheme.amber),
+                at: CGPoint(x: cornerRect.midX, y: cornerRect.midY)
+            )
+
+            // 2. Header Kolom RPM
+            for c in 0..<cols {
+                let x = tpsHeaderW + CGFloat(c) * cellW
+                let rRect = CGRect(x: x, y: 0, width: cellW - 1, height: rpmHeaderH - 1)
+                let isVisitedCol = trail?.colVisited[c] ?? false
+                ctx.fill(Path(rRect), with: .color(JukenTheme.surfaceElevated))
+                if isVisitedCol {
+                    let bar = CGRect(x: x, y: rpmHeaderH - 3.5, width: cellW - 1, height: 2.5)
+                    ctx.fill(Path(bar), with: .color(JukenTheme.red.opacity(0.85)))
+                }
+                ctx.draw(
+                    Text("\(JukenAxes.rpm[c])")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(isVisitedCol ? .white : JukenTheme.textSecondary),
+                    at: CGPoint(x: rRect.midX, y: rRect.midY)
+                )
+            }
+
+            // 3. Header Baris TPS & Sel Nilai (1 ctx.draw per sel tanpa double-draw)
+            for r in 0..<JukenAxes.rows {
+                let y = rpmHeaderH + CGFloat(r) * cellH
+                let hRect = CGRect(x: 0, y: y, width: tpsHeaderW - 1, height: cellH - 1)
+                let isVisitedRow = trail?.rowVisited[r] ?? false
+                ctx.fill(Path(hRect), with: .color(JukenTheme.surfaceElevated))
+                if isVisitedRow {
+                    let bar = CGRect(x: tpsHeaderW - 3.5, y: y, width: 2.5, height: cellH - 1)
+                    ctx.fill(Path(bar), with: .color(JukenTheme.red.opacity(0.85)))
+                }
+                ctx.draw(
+                    Text("\(JukenAxes.tps[r])%")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .foregroundColor(isVisitedRow ? .white : JukenTheme.amber),
+                    at: CGPoint(x: hRect.midX, y: hRect.midY)
+                )
+
+                let rowBase = r * JukenAxes.cols
+                for c in 0..<cols {
+                    let x = tpsHeaderW + CGFloat(c) * cellW
+                    let cRect = CGRect(x: x, y: y, width: cellW - 1, height: cellH - 1)
+                    let val = map.cellValue(kind: kind, row: r, col: c)
+                    let hits = trail?.hits[rowBase + c] ?? 0
+                    let intensity = hits > 0 ? JukenTheme.trailIntensity(hits: hits, maxHits: trail?.maxHits ?? 0) : 0.0
+
+                    if let ecuRef {
+                        let refVal = ecuRef.cellValue(kind: kind, row: r, col: c)
+                        let diff = val - refVal
+                        if abs(diff) >= 0.005 {
+                            let bg: Color = diff > 0 ? JukenTheme.green.opacity(0.35) : JukenTheme.red.opacity(0.35)
+                            ctx.fill(Path(cRect), with: .color(bg))
+                        }
+                        if hits > 0 {
+                            ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity).opacity(0.30)))
+                            ctx.stroke(Path(cRect.insetBy(dx: 0.8, dy: 0.8)), with: .color(JukenTheme.trailBorderColor(intensity: intensity)), lineWidth: 1.5)
+                        }
+                        let txt = abs(diff) < 0.005 ? "0" : (diff > 0 ? "+\(kind.format(diff))" : kind.format(diff))
+                        ctx.draw(
+                            Text(txt)
+                                .font(.system(size: hits > 0 ? 10.5 : 10, weight: hits > 0 ? .heavy : .bold, design: .monospaced))
+                                .foregroundColor((abs(diff) < 0.005 && hits == 0) ? JukenTheme.textMuted : .white),
+                            at: CGPoint(x: cRect.midX, y: cRect.midY)
+                        )
+                    } else if hits > 0 {
+                        ctx.fill(Path(cRect), with: .color(JukenTheme.trailFillColor(intensity: intensity)))
+                        ctx.stroke(
+                            Path(cRect.insetBy(dx: 0.5, dy: 0.5)),
+                            with: .color(JukenTheme.trailBorderColor(intensity: intensity)),
+                            lineWidth: 0.9
+                        )
+                        ctx.draw(
+                            Text(kind.format(val))
+                                .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                                .foregroundColor(.white),
+                            at: CGPoint(x: cRect.midX, y: cRect.midY)
+                        )
+                    } else {
+                        let hmCol = JukenTheme.heatmapColor(kind: kind, value: val)
+                        ctx.fill(Path(cRect), with: .color(trail != nil ? hmCol.opacity(0.32) : hmCol))
+                        ctx.draw(
+                            Text(kind.format(val))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundColor(JukenTheme.textPrimary),
+                            at: CGPoint(x: cRect.midX, y: cRect.midY)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
