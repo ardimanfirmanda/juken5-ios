@@ -20,12 +20,21 @@
       "tintColor": "#F59E0B",
       "category": "utilities",
       "beta": false,
-      "version": "3.5.1",
-      "versionDate": "2027-01-01T18:39:36Z",
-      "versionDescription": "feat: saran roller dan per CVT di GPS Dyno, status GPS benar saat motor diam (v3.5.1)",
-      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.5.1-b19/AltJukenPlus-v3.5.1-b19.ipa",
-      "size": 1726279,
+      "version": "3.5.2",
+      "versionDate": "2027-01-01T19:57:16Z",
+      "versionDescription": "feat: grafik dyno langsung saat tarikan, menu utama lebih ringkas (v3.5.2)",
+      "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.5.2-b20/AltJukenPlus-v3.5.2-b20.ipa",
+      "size": 1737418,
       "versions": [
+        {
+          "version": "3.5.2",
+          "buildVersion": "20",
+          "date": "2027-01-01T19:57:16Z",
+          "localizedDescription": "feat: grafik dyno langsung saat tarikan, menu utama lebih ringkas (v3.5.2)",
+          "downloadURL": "https://github.com/ardimanfirmanda/juken5-ios/releases/download/v3.5.2-b20/AltJukenPlus-v3.5.2-b20.ipa",
+          "size": 1737418,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.5.1",
           "buildVersion": "19",
