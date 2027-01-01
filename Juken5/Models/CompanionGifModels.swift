@@ -308,7 +308,12 @@ struct CompanionGifConfig: Codable, Equatable {
         if live.eot > 115.0 { return .overheat }
         if live.eot > 105.0 { return .hot }
         let running = live.rpm >= 1200
-        let faultAfr = running && live.afr > 0.5 && (live.afr < 11.7 || (live.tps >= 15 && live.afr > 15.0) || live.afr > 15.5)
+        // AFR sensor mati (20,0) dan AFR miskin saat engine brake bukan gejala brebet
+        let decel = live.tps <= 1 && live.rpm > 2500
+        var faultAfr = false
+        if running, let afr = live.validAfr {
+            faultAfr = afr < 11.7 || (live.tps >= 15 && afr > 15.0) || (!decel && afr > 15.5)
+        }
         let faultVolt = live.vBat > 5.0 && (live.vBat < 12.0 || live.vBat > 15.0)
         if faultAfr || faultVolt { return .brebet }
         if live.rpm >= 11000 { return .redline }

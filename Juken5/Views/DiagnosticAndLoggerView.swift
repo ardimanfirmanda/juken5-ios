@@ -169,7 +169,7 @@ struct DataLoggerAndAfrView: View {
                         color: store.isRecording ? JukenTheme.red : JukenTheme.green
                     )
                     Spacer()
-                    Text("\(store.live.rpm) RPM · AFR \(String(format: "%.1f", store.live.afr))")
+                    Text("\(store.live.rpm) RPM · AFR \(JukenTheme.afrText(store.live.afr))")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(JukenTheme.amber)
                 }
@@ -233,10 +233,11 @@ struct DataLoggerAndAfrView: View {
                                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                                     .foregroundColor(JukenTheme.amber)
                             }
-                            Text(String(format: "%d sampel · %.1f dtk · AFR %.1f–%.1f · EOT max %.1f°C",
+                            Text(String(format: "%d sampel · %.1f dtk · AFR %@–%@ · EOT max %.1f°C",
                                         session.samples.count,
                                         Double(session.durationMs) / 1000.0,
-                                        session.minAfr, session.maxAfr, session.peakEot))
+                                        JukenTheme.afrText(session.minAfr), JukenTheme.afrText(session.maxAfr),
+                                        session.peakEot))
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundColor(JukenTheme.textSecondary)
 
@@ -460,6 +461,8 @@ struct LogSessionDetailSheet: View {
     private var timeSeriesCharts: some View {
         let strideStep = max(1, session.samples.count / 220)
         let plotted = stride(from: 0, to: session.samples.count, by: strideStep).map { session.samples[$0] }
+        let afrPlotted = plotted.filter { AfrSignal.isValid($0.afr) }
+        let hasMap = plotted.contains { ($0.mapKpa ?? 0.0) > 0 }
 
         return VStack(spacing: 12) {
             JukenCard(padding: 10) {
@@ -480,20 +483,26 @@ struct LogSessionDetailSheet: View {
                     Text("AIR FUEL RATIO (AFR) · TARGET POWER 12.8–13.2")
                         .font(.system(size: 11, weight: .heavy, design: .monospaced))
                         .foregroundColor(JukenTheme.green)
-                    Chart(plotted) { s in
-                        LineMark(x: .value("Detik", Double(s.tMs) / 1000.0), y: .value("AFR", s.afr))
-                            .foregroundStyle(JukenTheme.green)
-                        RuleMark(y: .value("Target WOT", 13.0))
-                            .foregroundStyle(JukenTheme.amber.opacity(0.6))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    if afrPlotted.isEmpty {
+                        Text("AFR tidak terbaca di rekaman ini. Pastikan sensor wideband terpasang dan menyala.")
+                            .font(.system(size: 11))
+                            .foregroundColor(JukenTheme.textMuted)
+                    } else {
+                        Chart(afrPlotted) { s in
+                            LineMark(x: .value("Detik", Double(s.tMs) / 1000.0), y: .value("AFR", s.afr))
+                                .foregroundStyle(JukenTheme.green)
+                            RuleMark(y: .value("Target WOT", 13.0))
+                                .foregroundStyle(JukenTheme.amber.opacity(0.6))
+                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        }
+                        .frame(height: 150)
                     }
-                    .frame(height: 150)
                 }
             }
 
             JukenCard(padding: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("TPS (%) & DERAJAT PENGAPIAN (°)")
+                    Text(hasMap ? "TPS (%) & MAP (kPa)" : "TPS (%)")
                         .font(.system(size: 11, weight: .heavy, design: .monospaced))
                         .foregroundColor(JukenTheme.cyan)
                     Chart(plotted) { s in
@@ -504,12 +513,14 @@ struct LogSessionDetailSheet: View {
                         )
                         .foregroundStyle(JukenTheme.cyan)
 
-                        LineMark(
-                            x: .value("Detik", Double(s.tMs) / 1000.0),
-                            y: .value("Nilai", s.ign),
-                            series: .value("Kanal", "IGN °")
-                        )
-                        .foregroundStyle(JukenTheme.purple)
+                        if hasMap {
+                            LineMark(
+                                x: .value("Detik", Double(s.tMs) / 1000.0),
+                                y: .value("Nilai", s.mapKpa ?? 0.0),
+                                series: .value("Kanal", "MAP kPa")
+                            )
+                            .foregroundStyle(JukenTheme.purple)
+                        }
                     }
                     .frame(height: 140)
                 }
@@ -521,7 +532,7 @@ struct LogSessionDetailSheet: View {
         let cols = 41
         var sum = [Double](repeating: 0, count: JukenAxes.cellCount)
         var cnt = [Int](repeating: 0, count: JukenAxes.cellCount)
-        for s in session.samples where s.rpm >= 900 && s.afr > 8.0 {
+        for s in session.samples where s.rpm >= 900 && AfrSignal.isValid(s.afr) {
             let r = JukenAxes.nearestTpsRow(s.tps)
             let c = JukenAxes.nearestRpmCol(s.rpm)
             let idx = r * JukenAxes.cols + c

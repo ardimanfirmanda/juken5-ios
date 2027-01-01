@@ -1112,8 +1112,9 @@ final class JukenStore: ObservableObject {
         if let eotRaw = Double(s[5]) { next.eot = eotRaw / 10.0 }
         if let afr = Double(s[6]) { next.afr = afr }
         if s.count > 8, let iatRaw = Double(s[8]) { next.iat = iatRaw / 10.0 }
-        if s.count > 9, let ign = Double(s[9]) { next.ignTiming = ign }
-        if s.count > 10, let inj = Double(s[10]) { next.injPulseMs = inj }
+        if s.count > 7, let mapRaw = Double(s[7]) { next.mapKpa = mapRaw / 10.0 }
+        if s.count > 9, let ipump = Double(s[9]) { next.ipumpRaw = ipump }
+        if s.count > 10, let iinj = Double(s[10]) { next.iinjRaw = iinj }
 
         packetCounter += 1
         let now = Date()
@@ -1163,8 +1164,8 @@ final class JukenStore: ObservableObject {
         trailRowVisited[r] = true
         trailColVisited[c] = true
 
-        if sample.afr >= 8.0 && sample.afr <= 22.0 {
-            trailCellAfrSum[idx] += sample.afr
+        if let afr = sample.validAfr {
+            trailCellAfrSum[idx] += afr
             trailCellAfrCount[idx] += 1
         }
 
@@ -1351,9 +1352,15 @@ final class JukenStore: ObservableObject {
                     let cols = r.split(separator: ",").map(String.init)
                     if cols.count >= 9,
                        let ms = Int(cols[0]), let rpm = Int(cols[1]), let tps = Int(cols[2]),
-                       let afr = Double(cols[3]), let ign = Double(cols[4]), let inj = Double(cols[5]),
+                       let afr = Double(cols[3]), let ipump = Double(cols[4]), let iinj = Double(cols[5]),
                        let eot = Double(cols[6]), let iat = Double(cols[7]), let vb = Double(cols[8]) {
-                        cur.samples.append(LogSample(tMs: ms, rpm: rpm, tps: tps, afr: afr, ign: ign, inj: inj, eot: eot, iat: iat, vBat: vb))
+                        // Kolom ke-10 (MAP) baru ada di log firmware v5 sejak 1 Jan 2027
+                        let mapKpa: Double? = cols.count > 9 ? Double(cols[9]) : nil
+                        cur.samples.append(LogSample(
+                            tMs: ms, rpm: rpm, tps: tps, afr: afr,
+                            ipumpRaw: ipump, iinjRaw: iinj,
+                            eot: eot, iat: iat, vBat: vb, mapKpa: mapKpa
+                        ))
                     }
                 }
                 pendingEspDownload = cur
@@ -1593,8 +1600,8 @@ final class JukenStore: ObservableObject {
         recElapsedMs = ms
         recSamplesBuf.append(LogSample(
             tMs: ms, rpm: live.rpm, tps: live.tps, afr: live.afr,
-            ign: live.ignTiming, inj: live.injPulseMs,
-            eot: live.eot, iat: live.iat, vBat: live.vBat
+            ipumpRaw: live.ipumpRaw, iinjRaw: live.iinjRaw,
+            eot: live.eot, iat: live.iat, vBat: live.vBat, mapKpa: live.mapKpa
         ))
         recSampleCount = recSamplesBuf.count
     }
@@ -1610,13 +1617,13 @@ final class JukenStore: ObservableObject {
         var peakEot = 0.0
         for s in samples {
             if s.rpm > peakRpm { peakRpm = s.rpm }
-            if s.rpm > 400 && s.afr > 0 {
+            if s.rpm > 400 && AfrSignal.isValid(s.afr) {
                 if s.afr < minAfr { minAfr = s.afr }
                 if s.afr > maxAfr { maxAfr = s.afr }
             }
             if s.eot > peakEot { peakEot = s.eot }
         }
-        if minAfr > 90 { minAfr = samples.first?.afr ?? 14.7; maxAfr = minAfr }
+        if minAfr > 90 { minAfr = 0.0; maxAfr = 0.0 } // 0 = tidak ada AFR yang terbaca
         let dur = max(0, (samples.last?.tMs ?? 0) - (samples.first?.tMs ?? 0))
         return DataLogSession(
             id: id, title: title, notes: notes, source: source,
@@ -1736,6 +1743,23 @@ final class JukenStore: ObservableObject {
 
     var isSafeRpmForWrite: Bool {
         live.rpm <= 2800
+    }
+
+    /// Pengapian & durasi injektor tidak dikirim ECU di data live, jadi diambil dari map hasil GET MAP.
+    /// nil bila map belum dibaca, core-nya berbeda, atau mesin belum hidup (di bawah langsam).
+    var liveMapCell: LiveMapCell? {
+        guard isConnected, hasLoadedEcuMap, !isGettingMap,
+              live.ecuCore != 0, live.ecuCore == ecuLoadedCore,
+              live.rpm >= 900 else { return nil }
+        let row = live.activeTpsRow
+        let col = live.activeRpmCol
+        let pulse = ecuMap.cellValue(kind: .effectivePulse, row: row, col: col)
+        let cycleMs = 120_000.0 / Double(live.rpm)
+        return LiveMapCell(
+            ignitionDeg: ecuMap.cellValue(kind: .ignitionTiming, row: row, col: col),
+            pulseMs: pulse,
+            dutyPct: min(100.0, max(0.0, pulse / cycleMs * 100.0))
+        )
     }
 
     var ecuCoreLabel: String {
@@ -2413,14 +2437,8 @@ final class JukenStore: ObservableObject {
     }
 
     func exportLogCSVFile(_ session: DataLogSession) -> URL? {
-        var rows = ["time_ms,rpm,tps,afr,ign_deg,inj_ms,eot_c,iat_c,vbat_v"]
-        rows.reserveCapacity(session.samples.count + 1)
-        for s in session.samples {
-            rows.append(String(format: "%d,%d,%d,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f",
-                               s.tMs, s.rpm, s.tps, s.afr, s.ign, s.inj, s.eot, s.iat, s.vBat))
-        }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(session.id).csv")
-        try? rows.joined(separator: "\r\n").data(using: .utf8)?.write(to: url, options: .atomic)
+        try? session.csvText.data(using: .utf8)?.write(to: url, options: .atomic)
         return url
     }
 

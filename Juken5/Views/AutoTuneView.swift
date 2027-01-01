@@ -217,7 +217,7 @@ struct AutoTuneView: View {
                     Divider().frame(height: 24).background(JukenTheme.border)
                     quickMetric("TPS", "\(store.live.tps)%", JukenTheme.cyan)
                     Divider().frame(height: 24).background(JukenTheme.border)
-                    quickMetric("AFR", store.live.afr > 0 ? JukenFormat.fixed1(store.live.afr) : "--", store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
+                    quickMetric("AFR", JukenTheme.afrText(store.live.afr), JukenTheme.afrColor(store.live.afr))
                     Divider().frame(height: 24).background(JukenTheme.border)
                     quickMetric("EOT", store.isConnected ? "\(Int(store.live.eot.rounded()))°C" : "--", store.live.eot >= store.autoTuneSettings.minEotC ? JukenTheme.green : JukenTheme.amber)
                 }
@@ -528,9 +528,9 @@ struct AutoTuneView: View {
                     Text("\(store.live.tps)%")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(JukenTheme.cyan)
-                    Text(store.live.afr > 0 ? "AFR \(JukenFormat.fixed1(store.live.afr))" : "AFR --")
+                    Text("AFR \(JukenTheme.afrText(store.live.afr))")
                         .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                        .foregroundColor(store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
+                        .foregroundColor(JukenTheme.afrColor(store.live.afr))
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)

@@ -216,9 +216,9 @@ struct HomeMenuView: View {
                     Divider().frame(height: 28).background(JukenTheme.border)
                     miniMetric("TPS", "\(store.live.tps)%", JukenTheme.cyan)
                     Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("AFR", store.live.afr > 0 ? String(format: "%.1f", store.live.afr) : "--", store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted)
+                    miniMetric("AFR", JukenTheme.afrText(store.live.afr), JukenTheme.afrColor(store.live.afr))
                     Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("IGN", store.isConnected ? String(format: "%.1f°", store.live.ignTiming) : "--", JukenTheme.purple)
+                    miniMetric("IGN MAP", store.liveMapCell.map { "\(JukenFormat.fixed1($0.ignitionDeg))°" } ?? "--", JukenTheme.purple)
                     Divider().frame(height: 28).background(JukenTheme.border)
                     miniMetric("EOT", store.isConnected ? String(format: "%.0f°C", store.live.eot) : "--", store.live.eot >= 98 ? JukenTheme.red : JukenTheme.green)
                 }

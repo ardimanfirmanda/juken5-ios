@@ -77,7 +77,7 @@ struct LiveMeterView: View {
                             .background(JukenTheme.afrColor(afr).opacity(0.18))
                             .foregroundColor(JukenTheme.afrColor(afr))
                             .clipShape(Capsule())
-                        Text(String(format: "%.1f", afr))
+                        Text(JukenTheme.afrText(afr))
                             .font(.system(size: 22, weight: .black, design: .monospaced))
                             .foregroundColor(JukenTheme.afrColor(afr))
                     }
@@ -96,6 +96,7 @@ struct LiveMeterView: View {
                                 .fill(Color.white)
                                 .frame(width: 5, height: 20)
                                 .offset(x: max(0, min(geo.size.width - 5, geo.size.width * afrNorm - 2.5)))
+                                .opacity(AfrSignal.isValid(afr) ? 1.0 : 0.0)
                         }
                     }
                     .frame(height: 20)
@@ -133,12 +134,19 @@ struct LiveMeterView: View {
     }
 
     private var telemetryGrid: some View {
-        LazyVGrid(columns: metricCols, spacing: 10) {
-            metricBox("IGN TIMING", String(format: "%.1f°", store.live.ignTiming), "BTDC", JukenTheme.purple)
-            metricBox("INJECTOR", String(format: "%.2f", store.live.injPulseMs), "ms / siklus", JukenTheme.green)
-            metricBox("INJ DUTY", String(format: "%.0f%%", store.live.dutyCyclePct), store.live.dutyCyclePct > 85 ? "TINGGI!" : "Aman", store.live.dutyCyclePct > 85 ? JukenTheme.red : JukenTheme.amber)
+        let cell = store.liveMapCell
+        let duty = cell?.dutyPct ?? 0.0
+        let mapSub = store.hasLoadedEcuMap ? "dari map ECU" : "perlu GET MAP"
+
+        return LazyVGrid(columns: metricCols, spacing: 10) {
+            metricBox("IGN (MAP)", cell.map { "\(JukenFormat.fixed1($0.ignitionDeg))°" } ?? "--", mapSub, JukenTheme.purple)
+            metricBox("INJ (MAP)", cell.map { "\(JukenFormat.fixed2($0.pulseMs)) ms" } ?? "--", mapSub, JukenTheme.green)
+            metricBox("DUTY (MAP)", cell.map { "\(Int($0.dutyPct.rounded()))%" } ?? "--", duty > 85 ? "TINGGI!" : mapSub, duty > 85 ? JukenTheme.red : JukenTheme.amber)
             metricBox("ENGINE EOT", String(format: "%.1f°C", store.live.eot), store.live.eot >= 98 ? "OVERHEAT!" : "Suhu Mesin", store.live.eot >= 98 ? JukenTheme.red : JukenTheme.green)
             metricBox("INTAKE IAT", String(format: "%.1f°C", store.live.iat), "Udara Masuk", JukenTheme.cyan)
+            if store.live.mapKpa > 0 {
+                metricBox("SENSOR MAP", "\(JukenFormat.fixed1(store.live.mapKpa)) kPa", "Vakum Intake", JukenTheme.purple)
+            }
             metricBox("AKI VBAT", String(format: "%.1f V", store.live.vBat), store.live.vBat < 12.0 ? "LOW VOLT" : "\(store.live.packetHz) Hz", store.live.vBat < 12.0 ? JukenTheme.red : JukenTheme.textPrimary)
         }
     }

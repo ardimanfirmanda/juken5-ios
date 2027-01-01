@@ -165,13 +165,13 @@ struct ShortcutCockpitView: View {
                     Divider().frame(height: 28).background(JukenTheme.border)
                     liveCell(
                         "AFR",
-                        store.live.afr > 0 ? JukenFormat.fixed1(store.live.afr) : "--",
-                        store.live.afr > 0 ? JukenTheme.afrColor(store.live.afr) : JukenTheme.textMuted
+                        JukenTheme.afrText(store.live.afr),
+                        JukenTheme.afrColor(store.live.afr)
                     )
                     Divider().frame(height: 28).background(JukenTheme.border)
                     liveCell(
-                        "IGN",
-                        store.isConnected ? "\(JukenFormat.fixed1(store.live.ignTiming))°" : "--",
+                        "IGN MAP",
+                        store.liveMapCell.map { "\(JukenFormat.fixed1($0.ignitionDeg))°" } ?? "--",
                         JukenTheme.purple
                     )
                     Divider().frame(height: 28).background(JukenTheme.border)

@@ -48,7 +48,13 @@ enum JukenTheme {
         }
     }
 
+    /// "--" bila sensor AFR mati atau pembacaannya di luar rentang.
+    static func afrText(_ afr: Double) -> String {
+        AfrSignal.isValid(afr) ? JukenFormat.fixed1(afr) : "--"
+    }
+
     static func afrColor(_ afr: Double) -> Color {
+        guard AfrSignal.isValid(afr) else { return textMuted }
         if afr < 12.2 { return cyan }
         if afr <= 13.4 { return green }
         if afr <= 14.9 { return amber }
@@ -56,6 +62,7 @@ enum JukenTheme {
     }
 
     static func afrZoneLabel(_ afr: Double) -> String {
+        guard AfrSignal.isValid(afr) else { return "TIDAK TERBACA" }
         if afr < 12.2 { return "RICH" }
         if afr <= 13.4 { return "POWER" }
         if afr <= 14.9 { return "STOICH" }

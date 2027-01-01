@@ -31,15 +31,7 @@ struct LazyCSVExport: Transferable {
         case .map(let map):
             return JukenBinaryCodec.exportSpreadsheetCSV(map)
         case .log(let session):
-            var rows: [String] = []
-            rows.reserveCapacity(session.samples.count + 1)
-            rows.append("time_ms,rpm,tps,afr,ign_deg,inj_ms,eot_c,iat_c,vbat_v")
-            for s in session.samples {
-                rows.append(
-                    "\(s.tMs),\(s.rpm),\(s.tps),\(JukenFormat.fixed1(s.afr)),\(JukenFormat.fixed1(s.ign)),\(JukenFormat.fixed2(s.inj)),\(JukenFormat.fixed1(s.eot)),\(JukenFormat.fixed1(s.iat)),\(JukenFormat.fixed1(s.vBat))"
-                )
-            }
-            return rows.joined(separator: "\r\n")
+            return session.csvText
         case .autoTune(let engine, let ecuMap):
             return engine.exportCSV(for: ecuMap)
         }
@@ -402,6 +394,22 @@ enum SensorHealth: String, Codable {
     case notAvailable = "NA"
 }
 
+/// AFR di luar rentang ini bukan campuran sebenarnya: ECU mengirim 20,0 saat sensor wideband
+/// tidak terpasang/mati, dan controller wideband mentok di batas atas saat engine brake.
+/// Begitu wideband mengirim angka nyata, semua tampilan AFR hidup sendiri.
+enum AfrSignal {
+    static let validRange: ClosedRange<Double> = 9.5...19.5
+
+    static func isValid(_ afr: Double) -> Bool { validRange.contains(afr) }
+}
+
+/// Nilai SETELAN dari map ECU pada sel TPS x RPM yang sedang aktif. Bukan hasil ukur.
+struct LiveMapCell: Equatable {
+    var ignitionDeg: Double
+    var pulseMs: Double
+    var dutyPct: Double
+}
+
 struct LiveTelemetry: Equatable {
     var rpm: Int = 0
     var tps: Int = 0
@@ -410,8 +418,12 @@ struct LiveTelemetry: Equatable {
     var vBat: Double = 0.0
     var eot: Double = 0.0
     var iat: Double = 0.0
-    var ignTiming: Double = 0.0
-    var injPulseMs: Double = 0.0
+    /// Token 9 & 10 paket a603, mentah (ipump x1000 & iinj x1000 menurut parser Juken PC).
+    /// BUKAN derajat pengapian dan BUKAN milidetik injektor.
+    var ipumpRaw: Double = 0.0
+    var iinjRaw: Double = 0.0
+    /// 0 = ECU tidak mengirim data sensor MAP.
+    var mapKpa: Double = 0.0
     var packetHz: Int = 0
 
     var sensors: [String: SensorHealth] = [
@@ -422,11 +434,8 @@ struct LiveTelemetry: Equatable {
     var activeTpsRow: Int { JukenAxes.nearestTpsRow(tps) }
     var activeRpmCol: Int { JukenAxes.nearestRpmCol(max(1000, rpm)) }
 
-    var dutyCyclePct: Double {
-        guard rpm > 300 else { return 0 }
-        let cycleMs = 120_000.0 / Double(rpm)
-        return min(100.0, max(0.0, (injPulseMs / cycleMs) * 100.0))
-    }
+    /// nil = sensor AFR mati atau pembacaannya di luar rentang.
+    var validAfr: Double? { AfrSignal.isValid(afr) ? afr : nil }
 }
 
 struct LogSample: Codable, Equatable, Identifiable {
@@ -435,11 +444,20 @@ struct LogSample: Codable, Equatable, Identifiable {
     var rpm: Int
     var tps: Int
     var afr: Double
-    var ign: Double
-    var inj: Double
+    var ipumpRaw: Double
+    var iinjRaw: Double
     var eot: Double
     var iat: Double
     var vBat: Double
+    /// nil = log lama yang belum merekam MAP.
+    var mapKpa: Double? = nil
+
+    /// Kunci "ign" dan "inj" dipertahankan supaya file .j5log lama tetap terbaca.
+    enum CodingKeys: String, CodingKey {
+        case tMs, rpm, tps, afr, eot, iat, vBat, mapKpa
+        case ipumpRaw = "ign"
+        case iinjRaw = "inj"
+    }
 }
 
 struct LogMarker: Codable, Equatable, Identifiable {
@@ -466,6 +484,24 @@ struct DataLogSession: Codable, Equatable, Identifiable {
     var peakEot: Double
     var samples: [LogSample]
     var markers: [LogMarker]
+
+    /// Format kolom sama dengan log MicroSD firmware v5, supaya bisa dibuka di Juken Log Analis.
+    var csvText: String {
+        var rows: [String] = []
+        rows.reserveCapacity(samples.count + 2)
+        rows.append("time_ms,rpm,tps_pct,afr,ipump_x1000,iinj_x1000,eot_c,iat_c,vbat_v,map_kpa")
+        for s in samples {
+            let cols: [String] = [
+                "\(s.tMs)", "\(s.rpm)", "\(s.tps)",
+                JukenFormat.fixed1(s.afr), JukenFormat.fixed1(s.ipumpRaw), JukenFormat.fixed2(s.iinjRaw),
+                JukenFormat.fixed1(s.eot), JukenFormat.fixed1(s.iat), JukenFormat.fixed1(s.vBat),
+                JukenFormat.fixed1(s.mapKpa ?? 0.0)
+            ]
+            rows.append(cols.joined(separator: ","))
+        }
+        rows.append("")
+        return rows.joined(separator: "\r\n")
+    }
 }
 
 struct EspPocketStatus: Equatable {
