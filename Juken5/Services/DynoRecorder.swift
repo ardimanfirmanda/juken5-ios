@@ -12,7 +12,8 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
     }
 
     enum GpsState: Equatable {
-        case denied, reduced, searching, ready
+        /// standby: lokasi sudah didapat, tapi iPhone belum memberi kecepatan (biasanya karena motor diam).
+        case denied, reduced, searching, standby, ready
     }
 
     @Published private(set) var live = LiveValues()
@@ -27,6 +28,8 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
     private var running = false
     private var config = DynoConfig()
     private var setup = ""
+    private var cvt = DynoCvt()
+    private var lastFix: CLLocation?
 
     private var imu: [DynoImu] = []
     private var gps: [DynoGps] = []
@@ -84,11 +87,13 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
         gps.removeAll()
         ecu.removeAll()
         lastImuT = nil
+        lastFix = nil
         live = LiveValues()
     }
 
-    func arm(setup: String, config: DynoConfig) {
+    func arm(setup: String, config: DynoConfig, cvt: DynoCvt) {
         self.setup = setup
+        self.cvt = cvt
         self.config = config
         detector.reset()
         pending.removeAll()
@@ -135,6 +140,7 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard running else { return }
+        lastFix = locations.last
         let uptime = ProcessInfo.processInfo.systemUptime
         for fix in locations where fix.speed >= 0 && fix.speedAccuracy >= 0 {
             let t = uptime - Date().timeIntervalSince(fix.timestamp)
@@ -179,6 +185,9 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
                 next = .reduced
             } else if let last = gps.last, now - last.t < 3, last.sigmaMs <= DynoMath.maxGpsSigmaMs {
                 next = .ready
+            } else if let fix = lastFix, -fix.timestamp.timeIntervalSinceNow < 10,
+                      fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 25 {
+                next = .standby
             } else {
                 next = .searching
             }
@@ -266,7 +275,8 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
             setup: setup, config: config, date: Date()
         )
         switch result {
-        case .success(let pull):
+        case .success(var pull):
+            pull.cvt = cvt
             guard save(pull) else {
                 message = "Tarikan terbaca, tapi gagal disimpan. Cek sisa memori iPhone"
                 return

@@ -1,4 +1,4 @@
-# Alt Juken+ untuk iPhone (SwiftUI Native v3.5.0)
+# Alt Juken+ untuk iPhone (SwiftUI Native v3.5.1)
 
 Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca dan mengelola data ECU BRT Juken 5 / 5+ secara real-time melalui modul ESP32-S3 (`esp32s3_juken5_gc9a01_sd_v4` / `v5`).
 
@@ -11,7 +11,7 @@ Aplikasi **SwiftUI Native** murni iOS (tanpa mode simulasi palsu) untuk membaca 
 - **Shortcut Race Cockpit:** Backfire (Pop & Bang), Timing Kuda (Rumble Idle), dan Golden Backup 1-klik restore bit-per-bit dengan verifikasi Core aktif serta STM32 CRC-32.
 - **Auto Tune AFR (v3.4.0, porting Juken PC v0.5):** Merekam AFR wideband per sel `21×61` di latar belakang saat mesin panas, gas & RPM stabil minimal 1 detik, bukan engine brake, dan AFR valid `9.5–19.5`. Menghitung saran Fuel Correction (`±5%` default) serta perkiraan sel kosong sekitar (`~`, pengurangan bensin dibatasi `2%`). Penerapan hanya mengubah `FILE DATA` dan bisa diurungkan, lalu dikirim ke ECU lewat modal konfirmasi keamanan (cek Core aktif, cek RPM, persetujuan mesin hidup, PIN v5, dan bedah byte Fuel Correction `#B2#`). Mendukung ekspor CSV.
 - **Kontrol Emoticon GIF GC9A01 (v3.4.0):** Mengatur 4 mode tampilan layar bulat (`GIF + HUD`, `GIF Penuh`, `MoTeC + Popup`, `MoTeC Saja`), 6 pilihan tint warna RGB, 8 tombol reaksi cepat, pemetaan bebas 10 kondisi motor dari katalog lengkap 71 GIF `128×64`, ekspor JSON ke clipboard, serta sinkronisasi protokol `@ESP:GIF_*` ke ESP32-S3.
-- **GPS Dyno (v3.5.0):** Memperkirakan tenaga roda (HP) dari GPS dan sensor gerak iPhone, dengan gas dan RPM dari ECU. Tarikan direkam otomatis saat gas minimal 85%, dirata-rata per setelan, lalu dua setelan bisa dibandingkan dalam satu grafik. Angkanya perkiraan dan paling berguna untuk membandingkan. Gunakan di tempat tertutup atau jalan yang benar-benar sepi.
+- **GPS Dyno (v3.5.0):** Memperkirakan tenaga roda (HP) dari GPS dan sensor gerak iPhone, dengan gas dan RPM dari ECU. Tarikan direkam otomatis saat gas minimal 85%, dirata-rata per setelan, lalu dua setelan bisa dibandingkan dalam satu grafik. Setelan CVT (roller, per CVT, per kampas) ikut tersimpan dan dipakai untuk memberi saran roller dan per CVT (v3.5.1). Angkanya perkiraan dan paling berguna untuk membandingkan. Gunakan di tempat tertutup atau jalan yang benar-benar sepi.
 - **GET MAP & Pro Tuning:** Membaca penuh blok `#B1#` (1.022 byte) dan `#B2#` (10.258 byte: 5 tabel 21×61) beserta verifikasi CRC-32 STM32, Live Meter, Mapping Live dengan jejak merah gradasi, Data Logger MicroSD, Diagnostik 8 sensor, dan ketik angka manual (Tap-to-Type).
 
 ## PIN Tulis ECU (Firmware ESP32-S3 v5)

@@ -65,6 +65,8 @@ struct DynoPull: Codable, Equatable, Identifiable {
     var time0to60: Double?
     var time60to80: Double?
     var points: [DynoPoint]
+    /// nil = tarikan dari versi sebelum ada setelan CVT.
+    var cvt: DynoCvt? = nil
 
     var curve: [DynoCurvePoint] { DynoMath.curve(points) }
     var peak: DynoCurvePoint? { DynoMath.peak(curve) }

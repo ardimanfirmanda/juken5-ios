@@ -17,7 +17,7 @@ jobs:
 
       - name: Uji hitungan dyno
         run: |
-          swiftc -O Juken5/Models/DynoEngine.swift Tests/DynoCheck/main.swift -o /tmp/dyno
+          swiftc -O Juken5/Models/DynoEngine.swift Juken5/Models/CvtAdvisor.swift Tests/DynoCheck/main.swift -o /tmp/dyno
           /tmp/dyno
 
       - name: Build aplikasi

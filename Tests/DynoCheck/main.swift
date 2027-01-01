@@ -1,7 +1,7 @@
 import Foundation
 
 // Uji DynoEngine.swift dengan tarikan simulasi yang tenaga aslinya diketahui.
-// Jalankan di Mac: swiftc Juken5/Models/DynoEngine.swift Tests/DynoCheck/main.swift -o /tmp/dyno && /tmp/dyno
+// Jalankan di Mac: swiftc Juken5/Models/DynoEngine.swift Juken5/Models/CvtAdvisor.swift Tests/DynoCheck/main.swift -o /tmp/dyno && /tmp/dyno
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
@@ -163,6 +163,51 @@ if let a = pull(simulate(seed: 11, course: 90)), let b = pull(simulate(seed: 12,
     check(false, "tarikan pembanding")
 }
 check(DynoMath.averageCurve([]).isEmpty && DynoMath.peak([]) == nil, "data kosong aman")
+
+// 6. Saran CVT. Kurva buatan: RPM tertahan di `hold` sampai `top` km/jam, lalu rasio tetap.
+func cvtCurve(hold: Double, top: Double, peakRpm: Double, drift: Double = 0, to: Double = 96) -> [DynoCurvePoint] {
+    stride(from: 20.0, through: to, by: 2).map { v in
+        let end = hold + drift
+        let rpm = v <= top ? hold + drift * (v - 20) / (top - 20) : end * v / top
+        return DynoCurvePoint(speedKmh: v, hp: 9 * (1 - pow((rpm - peakRpm) / 4000, 2)), rpm: rpm + 40 * sin(v))
+    }
+}
+let roller12 = DynoCvt(rollerGram: 12)
+let low = cvtCurve(hold: 7000, top: 70, peakRpm: 8500)
+let phase = CvtAdvisor.shiftPhase(low)
+check(abs((phase?.rpm ?? 0) - 7000) < 100 && abs((phase?.toKmh ?? 0) - 70) <= 6, "fase geser terbaca (\(phase?.rpm ?? 0) RPM sampai \(phase?.toKmh ?? 0))")
+check(abs(CvtAdvisor.rollerFor(targetRpm: 8000, currentRpm: 7500, currentGram: 12) - 10.55) < 0.01, "rumus berat roller")
+
+let auto = CvtAdvisor.advise(curve: low, cvt: roller12, targetRpm: 0, limiterRpm: nil)
+check(auto.first?.title == "Coba roller lebih ringan: 11 g", "RPM terlalu rendah: \(auto.first?.title ?? "-")")
+check(auto.count == 1, "RPM stabil: tidak ada saran per CVT")
+let heavy = CvtAdvisor.advise(curve: cvtCurve(hold: 9000, top: 70, peakRpm: 8000), cvt: roller12, targetRpm: 8000, limiterRpm: nil)
+check(heavy.first?.title == "Coba roller lebih berat: 13 g", "RPM terlalu tinggi: \(heavy.first?.title ?? "-")")
+let fit = CvtAdvisor.advise(curve: cvtCurve(hold: 8400, top: 70, peakRpm: 8500), cvt: roller12, targetRpm: 8500, limiterRpm: nil)
+check(fit.first?.kind == .good, "RPM pas: \(fit.first?.title ?? "-")")
+let over = CvtAdvisor.advise(curve: cvtCurve(hold: 8600, top: 70, peakRpm: 8200), cvt: roller12, targetRpm: 0, limiterRpm: nil)
+check(over.first?.kind == .good, "HP turun di RPM atas: tidak disuruh lebih ringan")
+let capped = CvtAdvisor.advise(curve: low, cvt: roller12, targetRpm: 9500, limiterRpm: 7400)
+check(capped.first?.kind == .good && capped.first?.detail.contains("limiter") == true, "target dibatasi limiter")
+let unknown = CvtAdvisor.advise(curve: cvtCurve(hold: 7000, top: 70, peakRpm: 8500, to: 68), cvt: roller12, targetRpm: 0, limiterRpm: nil)
+check(unknown.first?.kind == .info, "data kurang: tidak menebak")
+let noGram = CvtAdvisor.advise(curve: low, cvt: nil, targetRpm: 0, limiterRpm: nil)
+check(noGram.first?.title == "Coba roller lebih ringan", "roller kosong: arah saja")
+check(CvtAdvisor.advise(curve: Array(low.prefix(4)), cvt: roller12, targetRpm: 0, limiterRpm: nil).first?.kind == .info, "tarikan pendek: minta data lagi")
+check(CvtAdvisor.advise(curve: [], cvt: nil, targetRpm: 0, limiterRpm: nil).count == 1, "kurva kosong aman")
+let droop = CvtAdvisor.advise(curve: cvtCurve(hold: 8500, top: 70, peakRpm: 8200, drift: -800), cvt: roller12, targetRpm: 8100, limiterRpm: nil)
+check(droop.contains { $0.detail.contains("lebih keras") }, "RPM turun: per CVT lebih keras")
+let rise = CvtAdvisor.advise(curve: cvtCurve(hold: 7600, top: 70, peakRpm: 8200, drift: 900), cvt: roller12, targetRpm: 8100, limiterRpm: nil)
+check(rise.contains { $0.detail.contains("lebih empuk") }, "RPM naik: per CVT lebih empuk")
+let strong = low.map { DynoCurvePoint(speedKmh: $0.speedKmh, hp: $0.hp * ($0.speedKmh < 46 ? 1.1 : 1), rpm: $0.rpm) }
+let lines = CvtAdvisor.compare(nameA: "A", strong, nameB: "B", low)
+check(lines.count == 3 && lines[0].contains("A lebih kuat 10%") && lines[2].contains("seri"), "kesimpulan dua setelan")
+// Lewat jalur lengkap: kurva dari analisa tarikan tidak boleh membuat saran macet
+if let p = pull(simulate(seed: 21)) {
+    check(!CvtAdvisor.advise(curve: p.curve, cvt: roller12, targetRpm: 0, limiterRpm: 11000).isEmpty, "saran dari tarikan simulasi")
+}
+let oldJson = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","date":0,"setup":"A","config":{"bikeKg":112,"riderKg":70,"cda":0.6},"durationSec":5,"startKmh":20,"endKmh":60,"gpsSigmaMs":0.3,"gpsLagSec":0,"points":[]}"#
+check((try? JSONDecoder().decode(DynoPull.self, from: Data(oldJson.utf8)))?.setup == "A", "tarikan v3.5.0 tetap terbaca")
 
 print(failures == 0 ? "SEMUA LULUS" : "GAGAL: \(failures)")
 exit(failures == 0 ? 0 : 1)

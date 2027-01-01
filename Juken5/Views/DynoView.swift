@@ -9,12 +9,29 @@ struct DynoView: View {
     @AppStorage("dyno_bike_kg") private var bikeKg: Double = DynoConfig().bikeKg
     @AppStorage("dyno_rider_kg") private var riderKg: Double = DynoConfig().riderKg
     @AppStorage("dyno_cda") private var cda: Double = DynoConfig().cda
+    @AppStorage("dyno_roller_g") private var rollerGram: Double = 0
+    @AppStorage("dyno_main_spring") private var mainSpringRpm: Double = 0
+    @AppStorage("dyno_clutch_spring") private var clutchSpringRpm: Double = 0
+    @AppStorage("dyno_target_rpm") private var targetRpm: Double = 0
     @AppStorage("dyno_setup") private var setupName: String = "Setelan 1"
 
     @State private var editSpec: NumericEditSpec?
     @FocusState private var nameFocused: Bool
 
     private var config: DynoConfig { DynoConfig(bikeKg: bikeKg, riderKg: riderKg, cda: cda) }
+
+    private var cvt: DynoCvt {
+        DynoCvt(rollerGram: rollerGram, mainSpringRpm: mainSpringRpm, clutchSpringRpm: clutchSpringRpm)
+    }
+
+    /// Nama ini sudah dipakai dengan CVT lain, jadi rata-ratanya akan tercampur.
+    private var cvtConflict: Bool {
+        recorder.pulls.contains { $0.setup == cleanSetup && $0.cvt != nil && $0.cvt != cvt }
+    }
+
+    private var limiterRpm: Double? {
+        store.hasLoadedEcuMap && store.ecuMap.limiterRpm > 0 ? Double(store.ecuMap.limiterRpm) : nil
+    }
 
     private var cleanSetup: String {
         let s = setupName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,7 +50,10 @@ struct DynoView: View {
                 liveCard
                 setupCard
                 if !recorder.armed {
-                    DynoResultsView(pulls: recorder.pulls, lastPullId: recorder.lastPullId, onDelete: recorder.delete)
+                    DynoResultsView(
+                        pulls: recorder.pulls, lastPullId: recorder.lastPullId,
+                        targetRpm: targetRpm, limiterRpm: limiterRpm, onDelete: recorder.delete
+                    )
                         .equatable()
                 }
                 noteCard
@@ -106,12 +126,19 @@ struct DynoView: View {
                         .multilineTextAlignment(.center)
                 }
 
+                if recorder.gpsState == .searching {
+                    Text("Belum dapat sinyal. Coba di luar ruangan dengan langit terbuka dan tunggu sekitar 1 menit.")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(JukenTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+
                 Button {
                     nameFocused = false
                     if recorder.armed {
                         recorder.disarm()
                     } else {
-                        recorder.arm(setup: cleanSetup, config: config)
+                        recorder.arm(setup: cleanSetup, config: config, cvt: cvt)
                     }
                 } label: {
                     Text(recorder.armed ? "SELESAI" : "SIAP")
@@ -146,6 +173,7 @@ struct DynoView: View {
     private var gpsLabel: (text: String, color: Color) {
         switch recorder.gpsState {
         case .ready: return ("GPS OK", JukenTheme.green)
+        case .standby: return ("GPS OK · DIAM", JukenTheme.green)
         case .searching: return ("MENCARI GPS", JukenTheme.amber)
         case .denied, .reduced: return ("GPS DITOLAK", JukenTheme.red)
         }
@@ -170,7 +198,7 @@ struct DynoView: View {
                     if !recorder.pulls.isEmpty {
                         Menu {
                             ForEach(dynoSetups(recorder.pulls), id: \.self) { name in
-                                Button(name) { setupName = name }
+                                Button(name) { useSetup(name) }
                             }
                         } label: {
                             Image(systemName: "clock.arrow.circlepath")
@@ -183,6 +211,17 @@ struct DynoView: View {
                 valueRow("Berat motor + bensin", bikeKg, "kg", min: 60, max: 300, decimals: 0) { bikeKg = $0 }
                 valueRow("Berat rider + barang", riderKg, "kg", min: 30, max: 250, decimals: 0) { riderKg = $0 }
                 valueRow("Hambatan angin (CdA)", cda, "m²", min: 0.3, max: 1.2, decimals: 2) { cda = $0 }
+
+                cardTitle("CVT (UNTUK SARAN ROLLER DAN PER)")
+                valueRow("Berat 1 roller", rollerGram, "g", min: 0, max: 30, decimals: 1, zeroMeansEmpty: true) { rollerGram = $0 }
+                valueRow("Per CVT", mainSpringRpm, "rpm", min: 0, max: 5000, decimals: 0, zeroMeansEmpty: true) { mainSpringRpm = $0 }
+                valueRow("Per kampas ganda", clutchSpringRpm, "rpm", min: 0, max: 5000, decimals: 0, zeroMeansEmpty: true) { clutchSpringRpm = $0 }
+                valueRow("Target RPM (boleh kosong)", targetRpm, "rpm", min: 0, max: 14000, decimals: 0, zeroMeansEmpty: true) { targetRpm = $0 }
+                if cvtConflict {
+                    Text("Nama \"\(cleanSetup)\" sudah dipakai dengan setelan CVT lain. Ganti namanya, misalnya \"Roller 11g\", supaya hasilnya tidak tercampur.")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(JukenTheme.amber)
+                }
             }
             .disabled(recorder.armed)
             .opacity(recorder.armed ? 0.5 : 1)
@@ -191,9 +230,15 @@ struct DynoView: View {
 
     private func valueRow(
         _ title: String, _ value: Double, _ unit: String,
-        min: Double, max: Double, decimals: Int, commit: @escaping (Double) -> Void
+        min: Double, max: Double, decimals: Int, zeroMeansEmpty: Bool = false, commit: @escaping (Double) -> Void
     ) -> some View {
-        let text = decimals == 0 ? "\(Int(value.rounded())) \(unit)" : "\(JukenFormat.fixed2(value)) \(unit)"
+        let number: String
+        switch decimals {
+        case 0: number = "\(Int(value.rounded()))"
+        case 1: number = JukenFormat.fixed1(value)
+        default: number = JukenFormat.fixed2(value)
+        }
+        let text = zeroMeansEmpty && value <= 0 ? "Isi" : "\(number) \(unit)"
         return HStack {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
@@ -201,11 +246,20 @@ struct DynoView: View {
             Spacer()
             EditableValuePill(text: text, isEditable: true) {
                 editSpec = NumericEditSpec(
-                    title: title, subtitle: "", unit: unit, initialValue: value,
+                    title: title, subtitle: zeroMeansEmpty ? "Isi 0 untuk mengosongkan" : "", unit: unit, initialValue: value,
                     minValue: min, maxValue: max, decimals: decimals, onCommit: commit
                 )
             }
         }
+    }
+
+    /// Memilih setelan lama sekaligus memuat CVT yang dipakai waktu itu.
+    private func useSetup(_ name: String) {
+        setupName = name
+        guard let old = recorder.pulls.first(where: { $0.setup == name && $0.cvt != nil })?.cvt else { return }
+        rollerGram = old.rollerGram
+        mainSpringRpm = old.mainSpringRpm
+        clutchSpringRpm = old.clutchSpringRpm
     }
 
     private var noteCard: some View {
@@ -226,6 +280,8 @@ struct DynoView: View {
 private struct DynoResultsView: View, Equatable {
     let pulls: [DynoPull]
     let lastPullId: UUID?
+    let targetRpm: Double
+    let limiterRpm: Double?
     let onDelete: (DynoPull) -> Void
 
     @State private var compareA: String? = nil
@@ -233,7 +289,8 @@ private struct DynoResultsView: View, Equatable {
     @State private var pullToDelete: DynoPull? = nil
 
     nonisolated static func == (a: DynoResultsView, b: DynoResultsView) -> Bool {
-        a.lastPullId == b.lastPullId && a.pulls == b.pulls
+        a.lastPullId == b.lastPullId && a.targetRpm == b.targetRpm
+            && a.limiterRpm == b.limiterRpm && a.pulls == b.pulls
     }
 
     private struct Series: Identifiable {
@@ -254,6 +311,7 @@ private struct DynoResultsView: View, Equatable {
             }
             if !pulls.isEmpty {
                 compareCard
+                cvtCard
                 historyCard
             }
         }
@@ -337,6 +395,81 @@ private struct DynoResultsView: View, Equatable {
                 }
             }
         }
+    }
+
+    // MARK: Saran CVT
+
+    private var cvtCard: some View {
+        let data = series
+        return JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                cardTitle("KESIMPULAN DAN SARAN CVT")
+                if data.count == 2 {
+                    ForEach(CvtAdvisor.compare(nameA: data[0].name, data[0].curve, nameB: data[1].name, data[1].curve), id: \.self) { line in
+                        Text(line)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(JukenTheme.textPrimary)
+                    }
+                }
+                ForEach(data) { s in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(cvtText(s))
+                            .font(.system(size: 13, weight: .heavy))
+                            .foregroundColor(s.color)
+                        if Set(s.pulls.compactMap { $0.cvt }).count > 1 {
+                            Text("Tarikan dengan nama ini memakai CVT yang berbeda-beda, jadi tidak bisa disimpulkan.")
+                                .font(.system(size: 12))
+                                .foregroundColor(JukenTheme.amber)
+                        } else {
+                            ForEach(CvtAdvisor.advise(curve: s.curve, cvt: s.pulls.first?.cvt, targetRpm: targetRpm, limiterRpm: limiterRpm)) { advice in
+                                adviceRow(advice)
+                            }
+                            if s.pulls.count < 3 || !DynoMath.hasBothDirections(s.pulls) {
+                                Text("Masih sementara: ambil minimal 3 tarikan dan dua arah.")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(JukenTheme.textSecondary)
+                            }
+                        }
+                    }
+                }
+                Text("Saran ini perkiraan. Ganti satu bagian saja setiap kali, lalu tes ulang.")
+                    .font(.system(size: 12))
+                    .foregroundColor(JukenTheme.textSecondary)
+            }
+        }
+    }
+
+    private func adviceRow(_ advice: CvtAdvice) -> some View {
+        let color: Color
+        let icon: String
+        switch advice.kind {
+        case .good: color = JukenTheme.green; icon = "checkmark.circle.fill"
+        case .change: color = JukenTheme.amber; icon = "wrench.and.screwdriver.fill"
+        case .info: color = JukenTheme.cyan; icon = "info.circle.fill"
+        }
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(color)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(advice.title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(JukenTheme.textPrimary)
+                Text(advice.detail)
+                    .font(.system(size: 12))
+                    .foregroundColor(JukenTheme.textSecondary)
+            }
+        }
+    }
+
+    private func cvtText(_ s: Series) -> String {
+        guard let c = s.pulls.first?.cvt else { return s.name }
+        var parts = [s.name]
+        if c.rollerGram > 0 { parts.append("roller \(JukenFormat.fixed1(c.rollerGram)) g") }
+        if c.mainSpringRpm > 0 { parts.append("per CVT \(Int(c.mainSpringRpm))") }
+        if c.clutchSpringRpm > 0 { parts.append("per kampas \(Int(c.clutchSpringRpm))") }
+        return parts.joined(separator: " · ")
     }
 
     private func seriesRow(_ s: Series, isFirst: Bool) -> some View {
