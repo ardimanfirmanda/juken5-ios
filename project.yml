@@ -43,6 +43,7 @@ targets:
         NSBluetoothAlwaysUsageDescription: "Alt Juken+ memakai Bluetooth Low Energy (BLE) untuk terhubung ke ESP32 (Juken5-iOS) dan membaca data ECU."
         NSBluetoothPeripheralUsageDescription: "Alt Juken+ memakai Bluetooth untuk terhubung ke modul ECU ESP32."
         NSLocalNetworkUsageDescription: "Alt Juken+ terhubung ke ESP32 (Wi-Fi Juken5-Logger) untuk membaca data ECU."
+        NSLocationWhenInUseUsageDescription: "Alt Juken+ memakai GPS untuk mengukur kecepatan di menu GPS Dyno. Lokasi tidak disimpan dan tidak dikirim ke mana pun."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UIFileSharingEnabled: true

@@ -301,6 +301,9 @@ final class JukenStore: ObservableObject {
 
     // MARK: - Toast
 
+    /// Penerima data live untuk GPS dyno; dipanggil tiap paket a603, juga saat nilainya tidak berubah.
+    var onLiveSample: ((LiveTelemetry) -> Void)?
+
     func showToast(_ msg: String) {
         toastMessage = msg
         Task { @MainActor in
@@ -1142,6 +1145,7 @@ final class JukenStore: ObservableObject {
             trailRevision &+= 1
         }
         captureLogSampleIfActive()
+        onLiveSample?(next)
     }
 
     private func recordLiveTrailSample(using sample: LiveTelemetry) -> Bool {

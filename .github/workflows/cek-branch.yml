@@ -1,0 +1,36 @@
+name: Cek Branch
+
+# Compile dan uji hitungan untuk branch selain main. Tidak membuat rilis dan tidak mengubah source.json.
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Uji hitungan dyno
+        run: |
+          swiftc -O Juken5/Models/DynoEngine.swift Tests/DynoCheck/main.swift -o /tmp/dyno
+          /tmp/dyno
+
+      - name: Build aplikasi
+        run: |
+          set -o pipefail
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Juken5.xcodeproj -target Juken5 -configuration Release \
+            -sdk iphoneos SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | tail -n 40
+          test -d build/Release-iphoneos/Juken5.app
+
+      - name: Tampilkan error
+        if: failure()
+        run: grep -E "error:" build.log | sort -u | head -n 30 | sed 's/^/::error::/' || true

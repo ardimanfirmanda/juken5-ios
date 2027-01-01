@@ -2,6 +2,7 @@ import SwiftUI
 
 enum JukenRoute: Hashable {
     case liveMeter
+    case gpsDyno
     case mappingLive
     case autoTune
     case companionGif
@@ -295,6 +296,15 @@ struct HomeMenuView: View {
                 )
             }
 
+            menuTileWide(
+                title: "GPS DYNO",
+                sub: "Tenaga roda (HP) dari GPS iPhone, lalu bandingkan dua setelan",
+                badge: "HP · km/jam",
+                icon: "chart.line.uptrend.xyaxis",
+                accent: JukenTheme.green,
+                route: .gpsDyno
+            )
+
             sectionTitle("TABEL BENSIN & INJEKTOR (21 × 61)")
             LazyVGrid(columns: gridCols, spacing: 10) {
                 menuTile(
@@ -499,6 +509,8 @@ struct HomeMenuView: View {
         switch route {
         case .liveMeter:
             LiveMeterView()
+        case .gpsDyno:
+            DynoView()
         case .mappingLive:
             Map2DEditorView(initialKind: .fuelCorrection, liveFollowDefault: true)
         case .autoTune:
