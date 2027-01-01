@@ -48,6 +48,8 @@ struct DynoView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 liveCard
+                DynoLiveChart(trace: recorder.trace, pulling: recorder.live.pulling, last: recorder.pulls.first)
+                    .equatable()
                 setupCard
                 if !recorder.armed {
                     DynoResultsView(
@@ -273,6 +275,116 @@ struct DynoView: View {
             .font(.system(size: 12))
             .foregroundColor(JukenTheme.textSecondary)
         }
+    }
+}
+
+/// Grafik yang selalu tampil: bergerak langsung saat tarikan, lalu berganti ke hasil akhir tarikan terakhir.
+private struct DynoLiveChart: View, Equatable {
+    let trace: [DynoCurvePoint]
+    let pulling: Bool
+    let last: DynoPull?
+
+    nonisolated static func == (a: DynoLiveChart, b: DynoLiveChart) -> Bool {
+        a.pulling == b.pulling && a.last?.id == b.last?.id && a.trace == b.trace
+    }
+
+    private var showsTrace: Bool { pulling || !trace.isEmpty }
+
+    private var title: String {
+        if pulling { return "GRAFIK LANGSUNG" }
+        if showsTrace { return "GRAFIK SEMENTARA" }
+        return last.map { "GRAFIK TARIKAN TERAKHIR · \($0.setup)" } ?? "GRAFIK DYNO"
+    }
+
+    var body: some View {
+        let lastCurve = last?.curve ?? []
+        let main = showsTrace ? trace : lastCurve
+        // Saat merekam, tarikan sebelumnya jadi pembanding
+        let reference = showsTrace ? lastCurve : []
+        JukenCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                cardTitle(title)
+                if !reference.isEmpty {
+                    HStack(spacing: 14) {
+                        legend("Sekarang", JukenTheme.green)
+                        legend("Sebelumnya", JukenTheme.textSecondary)
+                    }
+                }
+                axisTitle("HP terhadap km/jam")
+                chart(main, reference, label: "HP", floor: 10, step: 5, markPeak: !showsTrace) { $0.hp }
+                    .frame(height: 200)
+                    .overlay {
+                        if main.isEmpty && reference.isEmpty {
+                            Text("Belum ada tarikan. Garis muncul di sini saat gas penuh.")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(JukenTheme.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 40)
+                        }
+                    }
+                axisTitle("RPM terhadap km/jam")
+                chart(main, reference, label: "RPM", floor: 10000, step: 2000, markPeak: false) { $0.rpm }
+                    .frame(height: 120)
+            }
+        }
+    }
+
+    private func axisTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(JukenTheme.textSecondary)
+    }
+
+    private func legend(_ text: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(color).frame(width: 14, height: 3)
+            axisTitle(text)
+        }
+    }
+
+    /// Batas sumbu dibulatkan supaya grafik tidak melompat-lompat saat garisnya bertambah.
+    private func chart(
+        _ main: [DynoCurvePoint], _ reference: [DynoCurvePoint],
+        label: String, floor: Double, step: Double, markPeak: Bool,
+        value: @escaping (DynoCurvePoint) -> Double
+    ) -> some View {
+        let all = main + reference
+        let maxX = max(100, ((all.map { $0.speedKmh }.max() ?? 0) / 20).rounded(.up) * 20)
+        let maxY = max(floor, ((all.map(value).max() ?? 0) * 1.15 / step).rounded(.up) * step)
+        return Chart {
+            ForEach(reference) { p in
+                LineMark(
+                    x: .value("km/jam", p.speedKmh),
+                    y: .value(label, value(p)),
+                    series: .value("Garis", "Sebelumnya")
+                )
+                .foregroundStyle(JukenTheme.textSecondary)
+                .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 4]))
+            }
+            ForEach(main) { p in
+                LineMark(
+                    x: .value("km/jam", p.speedKmh),
+                    y: .value(label, value(p)),
+                    series: .value("Garis", "Sekarang")
+                )
+                .foregroundStyle(JukenTheme.green)
+                .lineStyle(StrokeStyle(lineWidth: 2.5))
+            }
+            if markPeak, let peak = DynoMath.peak(main) {
+                PointMark(
+                    x: .value("km/jam", peak.speedKmh),
+                    y: .value(label, value(peak))
+                )
+                .foregroundStyle(JukenTheme.green)
+                .annotation(position: .top) {
+                    Text("\(hpText(peak.hp)) HP")
+                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                        .foregroundColor(JukenTheme.textPrimary)
+                }
+            }
+        }
+        .chartXScale(domain: 0...maxX)
+        .chartYScale(domain: 0...maxY)
     }
 }
 

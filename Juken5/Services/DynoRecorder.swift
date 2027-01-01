@@ -17,6 +17,8 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
     }
 
     @Published private(set) var live = LiveValues()
+    /// Jejak tarikan yang sedang atau baru saja direkam, untuk grafik langsung. Kosong setelah hasilnya tersimpan.
+    @Published private(set) var trace: [DynoCurvePoint] = []
     @Published private(set) var gpsState: GpsState = .searching
     @Published private(set) var armed = false
     @Published private(set) var message: String?
@@ -89,6 +91,7 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
         lastImuT = nil
         lastFix = nil
         live = LiveValues()
+        trace.removeAll()
     }
 
     func arm(setup: String, config: DynoConfig, cvt: DynoCvt) {
@@ -214,6 +217,7 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
         liveSum = (0, 0)
         liveAccel = (0, 0)
         message = nil
+        trace.removeAll()
     }
 
     private func endLive() {
@@ -255,6 +259,10 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
         updateGpsState(now: t)
         let next = LiveValues(speedKmh: speed, hp: hp, pulling: detector.start != nil, elapsed: elapsed)
         if next != live { live = next }
+        // Hanya saat kecepatan naik, supaya garisnya tidak mundur
+        if let hp, let speed, speed >= (trace.last?.speedKmh ?? 0) + 0.3 {
+            trace.append(DynoCurvePoint(speedKmh: speed, hp: hp, rpm: Double(ecu.last?.rpm ?? 0)))
+        }
     }
 
     // MARK: Selesai tarikan
@@ -262,7 +270,10 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
     private func finish(_ range: (start: Double, end: Double)) {
         endLive()
         // Bukaan gas sesaat bukan tarikan; abaikan tanpa pesan
-        guard range.end - range.start >= 1 else { return }
+        guard range.end - range.start >= 1 else {
+            trace.removeAll()
+            return
+        }
         pending.append(range)
     }
 
@@ -283,6 +294,8 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
             }
             pulls.insert(pull, at: 0)
             lastPullId = pull.id
+            // Tarikan berikutnya bisa saja sudah mulai
+            if !live.pulling { trace.removeAll() }
             message = "Tarikan tersimpan: \(JukenFormat.fixed1(pull.peak?.hp ?? 0)) HP"
         case .failure(let reason):
             message = reason.message

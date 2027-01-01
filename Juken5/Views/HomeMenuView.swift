@@ -39,7 +39,6 @@ struct HomeMenuView: View {
                             DisconnectedBanner(onOpenSettings: { showConnectionSheet = true })
                         }
                         ecuControlDeck
-                        liveMiniStrip
                         menuSections
                     }
                     .padding(.horizontal, 14)
@@ -199,45 +198,8 @@ struct HomeMenuView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
                 }
-
-                Text("GET MAP untuk melihat dan mengedit tabel. Backfire dan Timing Kuda ada di tab Shortcut.")
-                    .font(.system(size: 10))
-                    .foregroundColor(JukenTheme.textMuted)
             }
         }
-    }
-
-    private var liveMiniStrip: some View {
-        Button {
-            navPath.append(JukenRoute.liveMeter)
-        } label: {
-            JukenCard(padding: 10) {
-                HStack(spacing: 0) {
-                    miniMetric("RPM", "\(store.live.rpm)", JukenTheme.amber)
-                    Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("TPS", "\(store.live.tps)%", JukenTheme.cyan)
-                    Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("AFR", JukenTheme.afrText(store.live.afr), JukenTheme.afrColor(store.live.afr))
-                    Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("IGN MAP", store.liveMapCell.map { "\(JukenFormat.fixed1($0.ignitionDeg))°" } ?? "--", JukenTheme.purple)
-                    Divider().frame(height: 28).background(JukenTheme.border)
-                    miniMetric("EOT", store.isConnected ? String(format: "%.0f°C", store.live.eot) : "--", store.live.eot >= 98 ? JukenTheme.red : JukenTheme.green)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func miniMetric(_ label: String, _ val: String, _ color: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(label)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(JukenTheme.textMuted)
-            Text(val)
-                .font(.system(size: 14, weight: .heavy, design: .monospaced))
-                .foregroundColor(color)
-        }
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Grid Menu Khas APK Juken 5+
@@ -245,6 +207,14 @@ struct HomeMenuView: View {
     private var menuSections: some View {
         VStack(alignment: .leading, spacing: 16) {
             sectionTitle("LIVE & DATA LOGGER")
+            menuTileWide(
+                title: "GPS DYNO",
+                sub: "Tenaga roda (HP) dari GPS iPhone, lalu bandingkan dua setelan",
+                badge: "HP · km/jam",
+                icon: "chart.line.uptrend.xyaxis",
+                accent: JukenTheme.green,
+                route: .gpsDyno
+            )
             LazyVGrid(columns: gridCols, spacing: 10) {
                 menuTile(
                     title: "LIVE METER",
@@ -295,15 +265,6 @@ struct HomeMenuView: View {
                     route: .companionGif
                 )
             }
-
-            menuTileWide(
-                title: "GPS DYNO",
-                sub: "Tenaga roda (HP) dari GPS iPhone, lalu bandingkan dua setelan",
-                badge: "HP · km/jam",
-                icon: "chart.line.uptrend.xyaxis",
-                accent: JukenTheme.green,
-                route: .gpsDyno
-            )
 
             sectionTitle("TABEL BENSIN & INJEKTOR (21 × 61)")
             LazyVGrid(columns: gridCols, spacing: 10) {
