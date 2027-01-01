@@ -138,7 +138,8 @@ final class DynoRecorder: NSObject, ObservableObject, CLLocationManagerDelegate 
         let uptime = ProcessInfo.processInfo.systemUptime
         for fix in locations where fix.speed >= 0 && fix.speedAccuracy >= 0 {
             let t = uptime - Date().timeIntervalSince(fix.timestamp)
-            guard uptime - t < 5, t > (gps.last?.t ?? 0) else { continue }
+            let previous = gps.last?.t ?? 0
+            guard t > previous, uptime - t < 5 else { continue }
             gps.append(DynoGps(
                 t: t, speedMs: fix.speed, sigmaMs: fix.speedAccuracy,
                 courseDeg: fix.course >= 0 ? fix.course : nil
